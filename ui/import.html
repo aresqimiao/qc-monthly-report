@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>导入数据 · 检验科室内质控月报</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="wrap narrow" style="max-width:1000px">
+  <div class="splash">正在启动…</div>
+  <div id="boot" style="display:none">
+    <h1>导入质控数据</h1>
+    <p class="lead">数据可从 Excel / CSV 表格导入，也可以先用内置演示数据把整条流程走一遍。导入后都变成同一个数据集，后面的靶值、报告、回顾都通用。</p>
+
+    <div class="card">
+      <h2>先看模板：按标准格式整理，一次就能导入成功</h2>
+      <div class="tpl-bar">
+        <div>
+          <div class="tb-t">质控数据标准模板.xlsx</div>
+          <div class="tb-d">含「质控数据」与「填写说明」两个工作表，列头带 <b style="color:#A32D2D">*</b> 的为必填；
+            示例行可直接替换成自己的数据。</div>
+        </div>
+        <div class="tb-a">
+          <button class="btn primary" id="btnTpl">下载模板</button>
+          <button class="btn" id="btnTplOpen" style="display:none">打开模板</button>
+        </div>
+      </div>
+      <div class="tpl-fields">
+        <div class="tf"><code>日期 *</code><span class="req">必填</span>质控测定日期，如 2026-09-01</div>
+        <div class="tf"><code>项目代码 *</code><span class="req">必填</span>如 CREA，同项目各月保持一致</div>
+        <div class="tf"><code>项目名称</code><span class="opt">建议</span>如 肌酐，报告里显示用</div>
+        <div class="tf"><code>质控水平 *</code><span class="req">必填</span>低 / 中 / 高，两个水平请分两行</div>
+        <div class="tf"><code>质控品批号</code><span class="opt">建议</span>换批后按批号分段设靶值</div>
+        <div class="tf"><code>试剂批号</code><span class="opt">可空</span>用于报告检测系统表</div>
+        <div class="tf"><code>测定值 *</code><span class="req">必填</span>只填数字，不要带单位</div>
+        <div class="tf"><code>靶值</code><span class="opt">建议</span>填了直接用，不填按本月推算</div>
+        <div class="tf"><code>SD</code><span class="opt">建议</span>与靶值配套，判读用设定 SD</div>
+        <div class="tf"><code>仪器</code><span class="opt">可空</span>留空记为「未标注」</div>
+        <div class="tf"><code>单位</code><span class="opt">可空</span>仅影响报告显示</div>
+        <div class="tf"><code>专业组</code><span class="opt">可空</span>生化 / 免疫，影响分组汇总</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>读取质控数据文件（推荐，支持多文件）</h2>
+      <div class="grid2">
+        <div class="field">
+          <label>数据文件（可一次选多份：多段日期 / 多台仪器）</label>
+          <div class="pathbox">
+            <input type="text" id="fpath" placeholder="点「选文件…」，或直接粘贴路径">
+            <button class="btn" id="btnPick">选文件…</button>
+            <button class="btn" id="btnPickMany" title="按住 Ctrl 或 Shift 可多选">选多份…</button>
+          </div>
+          <div class="hint" id="fHint"></div>
+        </div>
+        <div class="field">
+          <label>数据集名称（留空自动命名）</label>
+          <input type="text" id="dsname" placeholder="如：示例医院 2026 Q3 生化+免疫">
+        </div>
+      </div>
+
+      <div id="fileBox" style="display:none;margin:14px 0 4px">
+        <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+          <b style="font-size:13px">待导入文件</b>
+          <span class="muted" id="fileSum" style="font-size:12px"></span>
+          <span style="flex:1"></span>
+          <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12.5px;color:var(--ink-2)">
+            <input type="radio" name="mergeMode" value="merge" checked style="width:auto">
+            合并成一个数据集
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12.5px;color:var(--ink-2)">
+            <input type="radio" name="mergeMode" value="each" style="width:auto">
+            每份各建一个
+          </label>
+        </div>
+        <div class="tbl-wrap" style="max-height:200px;overflow:auto">
+          <table id="fileTable">
+            <thead><tr>
+              <th>文件</th><th class="num">行数</th><th>月份</th><th>仪器</th>
+              <th class="num">项目</th><th>识别情况</th><th></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="note" id="fileNote" style="margin:8px 0 0;font-size:12px;display:none"></div>
+      </div>
+
+      <div id="mapArea" style="display:none">
+        <div class="note" id="mapSummary" style="margin-bottom:14px"></div>
+
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap">
+          <b style="font-size:13px">列映射</b>
+          <span class="muted" id="mapWho">左为程序需要的信息，右为文件里的列</span>
+          <select id="profileSel" style="width:auto;min-width:150px;margin-left:auto">
+            <option value="">载入已保存方案…</option>
+          </select>
+        </div>
+
+        <div class="mapgrid" id="mapGrid"></div>
+
+        <div id="matchArea" style="display:none;margin:18px 0 4px">
+          <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:4px;flex-wrap:wrap">
+            <b style="font-size:13px">项目匹配</b>
+            <span class="muted" id="matchSum" style="font-size:12px"></span>
+          </div>
+          <div class="note" style="margin:0 0 8px;font-size:12px">
+            程序按「项目名称」区分项目，并自动对照 WS/T 403—2024 与 2026 EQA 计划取目标 CV。
+            没对上的项目，可以从下拉里选一个最接近的标准项目（以后同一个叫法自动套用）；
+            标准里确实没有的（如本院新开展的项目），选<b>「＋ 新增自定义项目」</b>登记为自建，
+            依据写「自建」，靶值/SD 由本院自己定。多份文件的项目在这里<b>合并显示</b>。
+          </div>
+          <div class="tbl-wrap" style="max-height:300px;overflow:auto">
+            <table id="matchTable">
+              <thead><tr>
+                <th style="width:34%">文件里的项目名称</th>
+                <th style="width:9%">条数</th>
+                <th style="width:30%">对应标准项目</th>
+                <th>依据</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <datalist id="stdList"></datalist>
+        </div>
+
+        <div style="display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin:16px 0">
+          <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12.5px;color:var(--ink-2)">
+            <input type="checkbox" id="saveProfile" style="width:auto">
+            记住这套映射，供下次同源文件复用
+          </label>
+          <div class="field" style="margin:0;width:230px">
+            <input type="text" id="profileName" placeholder="方案名，如：示例医院-AU5800">
+          </div>
+        </div>
+
+        <div style="margin-bottom:16px">
+          <b style="font-size:13px">原始数据预览（前 8 行）</b>
+          <div class="tbl-wrap" style="margin-top:8px;max-height:280px;overflow:auto" id="pvBox"></div>
+        </div>
+
+        <button class="btn primary" id="btnImport">导入并解析</button>
+      </div>
+
+      <p class="muted" style="margin:14px 0 0">
+        长表必含：日期、项目名称、质控水平、测定值。项目以<b>名称</b>区分，项目代码可以不填。<br>
+        名称会自动对照 WS/T 403—2024 与 2026 EQA 计划取目标 CV；对不上的可在上方「项目匹配」里指定一次，以后同叫法自动套用。<br>
+        可选列：靶值、SD、质控品批号、试剂批号、仪器、单位、专业组。填了靶值与 SD 就按设定值判读，
+        不填则按本月数据推算并在报告中标注「暂定值」。<br>
+        含「质控品批号」和「试剂批号」两列时会分别识别并登记；若只写「批号」，按质控品批号处理。<br>
+        宽表（第一列日期、其余列各为一个项目）也可导入，但无法区分质控水平，会标记为「未标注」。<br>
+        <b>多份文件</b>默认合并成一个数据集：多段日期接成一条时间轴，多台仪器并列，才看得到跨仪器对比与跨月趋势。
+        每份文件各自识别列，点文件行的【映射】单独指定；某一列对不上不会拖累其他文件。
+      </p>
+    </div>
+
+
+    <div class="card">
+      <h2>没有数据？先载入演示数据集</h2>
+      <p class="muted" style="margin-top:-4px">内置 30 个生化/免疫项目、双水平，<b>2 台生化 + 1 台免疫共 3 台仪器</b>，
+        默认连做 3 个月（试剂批号跨月更换、中途换批也有），并预置了偏移、漂移等场景。
+        用来把「多仪器靶值」<span data-pro-only>「批间差」</span>「历史回顾」这些功能先跑通；正式出报告时不要使用。</p>
+      <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div class="field" style="margin:0;width:150px">
+          <label>起始月份</label>
+          <input type="text" id="demoMonth" value="2026-09" placeholder="2026-09">
+        </div>
+        <div class="field" style="margin:0;width:110px">
+          <label>连续月数</label>
+          <input type="number" id="demoMonths" value="3" min="1" max="24">
+        </div>
+        <div class="field" style="margin:0;flex:1;min-width:220px">
+          <label>数据集名称（留空自动命名）</label>
+          <input type="text" id="demoName" value="" placeholder="演示数据集 2026-09 ~ 2026-11">
+        </div>
+        <button class="btn" id="btnDemo">载入演示数据</button>
+      </div>
+    </div>
+
+    <div class="card tight">
+      <h3>数据从哪来</h3>
+      <div class="note">
+        优先顺序：① LIS 质控模块的「质控数据月报表 / 失控记录表」导出；
+        ② 中间件（如 Roche unity、Siemens CentraLink）的 Excel 导出；③ 仪器 QC 界面导出。<br>
+        导出后另存为 <b>.xlsx / .csv</b> 即可导入，列名不一致也没关系，导入时会让你手工对应。
+        能拿到<b>质控品批号</b>与<b>设定靶值 / 设定 SD</b> 最好——没有靶值也能导入，
+        只是程序会按本批数据推算暂定靶值，报告里会注明，审核时需要说明这一点。
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const FIELDS = [
+  ['d', '日期'], ['item_code', '项目代码'], ['item_name', '项目名称'],
+  ['level', '质控水平'], ['lot', '质控品批号'], ['reagent_lot', '试剂批号'],
+  ['value', '测定值'], ['target_mean', '靶值'], ['target_sd', 'SD'],
+  ['instrument', '仪器'], ['unit', '单位'], ['group_name', '专业组'],
+];
+
+const S = {
+  files: [],        // [{path,file,rows,columns,mapping,missing,months,instruments,items,ok}]
+  active: 0,        // 当前正在编辑列映射的那个文件
+  mapping: {},      // = files[active].mapping 的引用
+  columns: [],
+  match: null,
+  profiles: [],
+};
+let TPL = '';
+
+bootPage('import', async () => {
+  document.getElementById('boot').style.display = '';
+  document.getElementById('btnPick').onclick = e => pickTable(e.currentTarget, false);
+  document.getElementById('btnPickMany').onclick = e => pickTable(e.currentTarget, true);
+  document.getElementById('btnImport').onclick = e => doImport(e.target);
+  document.getElementById('btnDemo').onclick = e => doDemo(e.target);
+  document.getElementById('btnTpl').onclick = e => downloadTpl(e.target);
+  document.getElementById('btnTplOpen').onclick = openTpl;
+  document.getElementById('profileSel').onchange = applyProfile;
+  document.getElementById('fpath').addEventListener('change', e => {
+    if (e.target.value.trim()) { probePaths([e.target.value.trim()]); }
+  });
+
+});
+
+async function downloadTpl(btn) {
+  busy(btn, true, '生成中…');
+  try {
+    const r = await call('export_template');
+    if (!r.ok) return fail(r, '模板生成失败');
+    TPL = r.path;
+    document.getElementById('btnTplOpen').style.display = '';
+    toast('模板已生成：' + r.name, 'ok');
+    showExport(r.path, r.name, '标准模板已生成');
+  } catch (e) {
+    toast('模板生成失败：' + e.message, 'error');
+  } finally {
+    busy(btn, false);
+  }
+}
+
+async function openTpl() {
+  if (!TPL) return;
+  const r = await call('open_path', TPL);
+  if (!r.ok) fail(r, '打开失败');
+}
+
+async function pickTable(btn, many) {
+  const hint = document.getElementById('fHint');
+  busy(btn, true, '选择中…');
+  hint.textContent = '已打开系统文件选择窗口，若没看到请看任务栏';
+  try {
+    const r = many ? await call('pick_files', 'table') : await call('pick_file', 'table');
+    const paths = many ? (r.paths || []) : (r.path ? [r.path] : []);
+    if (paths.length) {
+      document.getElementById('fpath').value = paths.length === 1 ? paths[0]
+        : paths[0] + ' 等 ' + paths.length + ' 份';
+      hint.textContent = '';
+      await probePaths(paths);
+    } else {
+      hint.textContent = '已取消选择';
+      setTimeout(() => hint.textContent = '', 2500);
+    }
+  } catch (err) {
+    hint.textContent = '打开失败：' + err.message;
+  } finally {
+    busy(btn, false);
+  }
+}
+
+/* 多文件解析：每份文件各自识别列，互不干扰 */
+async function probePaths(paths) {
+  const hint = document.getElementById('fHint');
+  hint.textContent = '正在解析 ' + paths.length + ' 份文件…';
+  const r = await call('probe_files', paths);
+  if (!r.ok) { hint.textContent = ''; return fail(r, '解析失败'); }
+  S.files = r.files || [];
+  S.profiles = r.profiles || [];
+  S.active = 0;
+  hint.textContent = S.files.length > 1
+    ? '共 ' + S.files.length + ' 份文件、' + r.rows + ' 行'
+    : '共 ' + r.rows + ' 行、' + ((S.files[0] || {}).columns || []).length + ' 列';
+  renderFiles(r);
+  applyFile(0);
+  loadMatch();
+}
+
+function renderFiles(r) {
+  const box = document.getElementById('fileBox');
+  const tb = document.querySelector('#fileTable tbody');
+  const nOk = S.files.filter(f => f.ok).length;
+  document.getElementById('fileSum').innerHTML =
+    '共 <b>' + S.files.length + '</b> 份、<b>' + (r.rows || 0) + '</b> 行；' +
+    (nOk === S.files.length
+      ? '<b style="color:#0F6E56">全部可导入</b>'
+      : '<b style="color:#A32D2D">' + (S.files.length - nOk) + ' 份需处理</b>') +
+    ((r.months || []).length ? '；月份 ' + esc(r.months[0] + (r.months.length > 1 ? ' ~ ' + r.months[r.months.length - 1] : '')) : '') +
+    ((r.instruments || []).length > 1 ? '；仪器 ' + r.instruments.length + ' 台' : '');
+  tb.innerHTML = S.files.map((f, i) => {
+    const bad = (f.missing || []);
+    const status = f.error ? '<span style="color:#A32D2D">读取失败</span>'
+      : bad.length ? '<span style="color:#A32D2D">缺 ' + bad.map(fieldLabel).join('、') + '</span>'
+      : '<span style="color:#0F6E56">可导入</span>';
+    return '<tr' + (i === S.active ? ' class="sel"' : '') + ' data-i="' + i + '">' +
+      '<td><b>' + esc(f.file) + '</b></td>' +
+      '<td class="num">' + (f.rows || 0) + '</td>' +
+      '<td class="muted" style="white-space:nowrap">' +
+        esc((f.months || []).join('、') || '—') + '</td>' +
+      '<td class="muted">' + esc((f.instruments || []).join('、') || '—') + '</td>' +
+      '<td class="num">' + (f.items || 0) + '</td>' +
+      '<td>' + status + '</td>' +
+      '<td style="text-align:right;white-space:nowrap">' +
+        '<button class="btn sm ghost" data-act="map" title="单独指定这份文件的列">映射</button> ' +
+        '<button class="btn sm ghost" data-act="drop" title="从本次导入里移除">移除</button></td></tr>';
+  }).join('');
+  tb.querySelectorAll('tr[data-i]').forEach(tr => {
+    const i = Number(tr.dataset.i);
+    tr.querySelector('[data-act=map]').onclick = () => applyFile(i);
+    tr.querySelector('[data-act=drop]').onclick = () => {
+      S.files.splice(i, 1);
+      if (S.active >= S.files.length) S.active = Math.max(0, S.files.length - 1);
+      if (!S.files.length) {
+        box.style.display = 'none';
+        document.getElementById('mapArea').style.display = 'none';
+        document.getElementById('fHint').textContent = '';
+        return;
+      }
+      applyFile(S.active);
+      renderFiles({ rows: S.files.reduce((s, f) => s + (f.rows || 0), 0),
+                    months: [...new Set(S.files.flatMap(f => f.months || []))].sort() });
+    };
+  });
+  box.style.display = '';
+  const note = document.getElementById('fileNote');
+  const warn = (r.warns || []).filter(Boolean);
+  if (warn.length) {
+    note.style.display = '';
+    note.textContent = warn.join('；') + '。合并后按月份与仪器自动分段，靶值仍按「仪器 × 项目 × 水平 × 批号」各建一行。';
+  } else {
+    note.style.display = 'none';
+  }
+}
+
+/* 把第 i 份文件的列映射搬到编辑区 */
+function applyFile(i) {
+  const f = S.files[i];
+  if (!f) return;
+  S.active = i;
+  S.columns = f.columns || [];
+  S.mapping = f.mapping || (f.mapping = {});
+  document.querySelectorAll('#fileTable tbody tr').forEach(tr => {
+    tr.classList.toggle('sel', Number(tr.dataset.i) === i);
+  });
+  document.getElementById('mapArea').style.display = '';
+  document.getElementById('mapWho').textContent = S.files.length > 1
+    ? '当前编辑：' + f.file + '（' + S.files.length + ' 份文件各自独立识别）'
+    : '左为程序需要的信息，右为文件里的列';
+  const need = ['d', 'value'];
+  const missing = need.filter(k => !S.mapping[k]);
+  if (!S.mapping.item_name && !S.mapping.item_code) missing.push('item_name');
+  const sum = document.getElementById('mapSummary');
+  const matched = FIELDS.filter(x => S.mapping[x[0]]).length;
+  if (missing.length) {
+    sum.style.borderColor = '#EF9F27';
+    sum.innerHTML = '自动识别到 <b>' + matched + ' / ' + FIELDS.length + '</b> 个字段。' +
+      '缺少必填项：<b>' + missing.map(fieldLabel).join('、') + '</b>，请在下方手工指定。';
+  } else {
+    sum.style.borderColor = '';
+    sum.innerHTML = '自动识别到 <b>' + matched + ' / ' + FIELDS.length + '</b> 个字段，必填项齐全，可直接导入。';
+  }
+  renderMap();
+  renderPreview(f.preview);
+  fillProfiles(S.profiles || []);
+}
+
+function fieldLabel(k) {
+  const f = FIELDS.find(x => x[0] === k);
+  return f ? f[1] : k;
+}
+
+function renderMap() {
+  const grid = document.getElementById('mapGrid');
+  grid.innerHTML = '';
+  FIELDS.forEach(([k, label]) => {
+    const cur = S.mapping[k] || '';
+    const opts = ['<option value="">（未映射）</option>'].concat(
+      S.columns.map(c => '<option value="' + esc(c) + '"' +
+        (esc(c) === esc(cur) ? ' selected' : '') + '>' + esc(c) + '</option>')).join('');
+    const d = document.createElement('div');
+    d.className = 'field';
+    d.innerHTML = '<label>' + label + (['d', 'value', 'item_name'].includes(k) ? ' <span style="color:#A32D2D">*</span>' : '') +
+      '</label><select data-k="' + k + '">' + opts + '</select>';
+    grid.appendChild(d);
+    d.querySelector('select').addEventListener('change', e => {
+      if (e.target.value) S.mapping[k] = e.target.value;
+      else delete S.mapping[k];
+    });
+  });
+}
+
+function renderPreview(pv) {
+  const box = document.getElementById('pvBox');
+  if (!pv || !pv.columns) { box.innerHTML = '<div class="muted" style="padding:10px">无预览</div>'; return; }
+  box.innerHTML = '<table><thead><tr>' + pv.columns.map(c => '<th>' + esc(c) + '</th>').join('') +
+    '</tr></thead><tbody>' + (pv.rows || []).map(r =>
+      '<tr>' + r.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') +
+    '</tbody></table>';
+}
+
+/* ---------------------------------------------------------------- 项目匹配
+   程序按项目名称区分项目，这里显示每个名称能不能对上 WS/T 403 或 EQA 计划。
+   对不上的可以手工指定一次，存成映射，下次同源的名称自动套用。 */
+let STD_NAMES = [];
+const CUSTOM_OPT = '＋ 新增自定义项目…';
+
+async function loadStd() {
+  if (STD_NAMES.length) return;
+  const r = await call('std_items');
+  STD_NAMES = (r.items || []).map(x => x.name);
+  // 自建项放在最前面：它要一眼看见，否则用户找不到入口又去选一个不相干的标准项目
+  document.getElementById('stdList').innerHTML =
+    '<option value="' + esc(CUSTOM_OPT) + '"></option>' +
+    STD_NAMES.map(n => '<option value="' + esc(n) + '"></option>').join('');
+}
+
+async function loadMatch() {
+  const area = document.getElementById('matchArea');
+  const paths = S.files.map(f => f.path).filter(Boolean);
+  if (!paths.length) { area.style.display = 'none'; return; }
+  await loadStd();
+  const r = await call('item_match', paths[0], paths);
+  if (!r.ok) { area.style.display = 'none'; return; }
+  area.style.display = '';
+  S.match = r;
+  const bad = (r.items || []).filter(x => !x.matched).length;
+  document.getElementById('matchSum').innerHTML =
+    '共 <b>' + r.n_items + '</b> 个项目，已对上标准 <b>' + r.n_matched + '</b> 个' +
+    (bad ? '，<b style="color:#A32D2D">' + bad + ' 个未对上</b>' : '') +
+    (r.n_alias ? '；已保存映射 ' + r.n_alias + ' 条' : '');
+  renderMatch(r.items || []);
+}
+
+function renderMatch(items) {
+  const tb = document.querySelector('#matchTable tbody');
+  tb.innerHTML = items.map(it => {
+    const ok = it.matched;
+    const src = it.custom ? '本院自建项目（依据写「自建」）'
+      : ok ? (it.kind === 'eqa' ? '2026 EQA，TEa÷3' : 'WS/T 403')
+      : '两份标准都没有，可选标准项目或登记为自建';
+    return '<tr' + (ok ? '' : ' style="background:#FDF3E7"') + '>' +
+      '<td>' + esc(it.name) + '</td>' +
+      '<td>' + it.n + (it.n_levels > 1 ? '<span class="muted"> · ' + it.n_levels + ' 水平</span>' : '') + '</td>' +
+      '<td><input list="stdList" data-orig="' + esc(it.name) + '" value="' + esc(ok ? (it.std || '') : '') +
+        '" placeholder="未匹配，可手工指定" style="width:100%"></td>' +
+      '<td style="font-size:12px;color:' + (ok ? 'var(--ink-2)' : '#A32D2D') + '">' +
+        esc(src) + (it.cv != null ? '　CV ' + it.cv + '%' : '') + '</td>' +
+      '</tr>';
+  }).join('') || '<tr><td colspan="4" class="muted" style="padding:10px">没有解析到项目</td></tr>';
+
+  tb.querySelectorAll('input[data-orig]').forEach(el => {
+    el.addEventListener('change', async () => {
+      const orig = el.dataset.orig;
+      let tgt = el.value.trim();
+      if (tgt === CUSTOM_OPT) {
+        // 选「新增自定义项目」：默认就用文件里的叫法，用户可以改成规范一点的中文名
+        const nm = await promptBox('新增自定义项目', orig, {
+          placeholder: '项目名称，如 前列腺特异性抗原同源异构体',
+          okText: '登记为自建',
+          hint: '登记后依据显示「自建」，目标 CV 按 TEa 20% 的 1/3 起步，之后可在「当前数据 → 靶值与 SD」里按本院实测改。',
+        });
+        if (!nm) { el.value = ''; return; }
+        const rc = await call('save_custom_item', nm, null, orig);
+        if (!rc.ok) return fail(rc, '登记失败');
+        await loadMatch();
+        toast('已登记自建项目：' + nm, 'ok');
+        return;
+      }
+      if (tgt && STD_NAMES.indexOf(tgt) < 0) return toast('请从下拉里选一个标准项目', 'error');
+      const r = await call('save_item_alias', orig, tgt);
+      if (!r.ok) { await loadMatch(); return fail(r, '保存映射失败'); }
+      await loadMatch();
+      toast(tgt ? ('已记住映射：' + orig + ' → ' + tgt) : ('已取消映射：' + orig), 'ok');
+    });
+  });
+}
+
+function fillProfiles(names) {
+  const sel = document.getElementById('profileSel');
+  sel.innerHTML = '<option value="">载入已保存方案…</option>' +
+    names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+}
+
+async function applyProfile() {
+  const name = document.getElementById('profileSel').value;
+  if (!name) return;
+  const r = await call('apply_profile', name);
+  if (!r.ok) return fail(r, '方案载入失败');
+  // 就地覆盖当前文件的映射，保持 S.mapping 与 S.files[active].mapping 是同一个对象
+  Object.keys(S.mapping).forEach(k => { delete S.mapping[k]; });
+  Object.assign(S.mapping, r.mapping || {});
+  renderMap();
+  toast('已载入方案：' + name + '（只作用于当前选中的这份文件）', 'ok');
+}
+
+async function doImport(btn) {
+  if (!S.files.length) return toast('请先选择数据文件', 'error');
+  const badFile = S.files.find(f => (f.missing || []).length);
+  if (badFile) {
+    applyFile(S.files.indexOf(badFile));
+    return toast('「' + badFile.file + '」缺少必填列：' +
+      badFile.missing.map(fieldLabel).join('、') + '，请先指定', 'error');
+  }
+  // 未匹配的项目不拦，只提醒一次：靶值 CV 会退到 TEa 20% 兜底，导入后仍可在数据集页手改
+  const bad = ((S.match || {}).items || []).filter(x => !x.matched).length;
+  if (bad && !btn.dataset.warned) {
+    btn.dataset.warned = '1';
+    return toast('还有 ' + bad + ' 个项目没对上标准，可以先去「项目匹配」里指定，或选「＋ 新增自定义项目」登记为自建；' +
+      '直接导入也不会丢数据，只是这些项目的靶值会按默认 6.67% 起步', 'error');
+  }
+
+  const mode = (document.querySelector('input[name=mergeMode]:checked') || {}).value || 'merge';
+  const mappings = {};
+  S.files.forEach(f => { mappings[f.path] = f.mapping || {}; });
+  // 记住映射：存当前正在编辑的那份文件，多文件时一份一个方案名（加文件后缀）
+  const wantSave = document.getElementById('saveProfile').checked;
+  const pname0 = document.getElementById('profileName').value.trim();
+  if (wantSave && pname0) {
+    const f = S.files[S.active] || S.files[0];
+    const pname = S.files.length > 1 ? pname0 + '-' + f.file.replace(/\.[^.]+$/, '') : pname0;
+    const rs = await call('save_profile', pname, f.mapping || {});
+    if (rs.ok) S.profiles = rs.profiles || S.profiles;
+  }
+  busy(btn, true, '导入中…');
+  try {
+    const r = await call('import_tables', S.files.map(f => f.path),
+      document.getElementById('dsname').value.trim(), mappings, mode);
+    if (!r.ok) return fail(r, '导入失败');
+    if (r.mode === 'each') {
+      toast('已导入 ' + r.datasets.length + ' 个数据集，共 ' + r.rows + ' 条', 'ok');
+      return setTimeout(() => go('index.html'), 700);
+    }
+    const extra = [];
+    if (r.months && r.months.length > 1) extra.push(r.months.length + ' 个月份');
+    if (r.instruments && r.instruments.length > 1) extra.push(r.instruments.length + ' 台仪器');
+    if (r.lots) extra.push('质控批号 ' + r.lots + ' 个');
+    if (r.reagent_lots) extra.push('试剂批号 ' + r.reagent_lots + ' 个');
+    toast('导入成功：' + r.files + ' 份文件 / ' + r.rows + ' 条质控记录' +
+      (extra.length ? '，含 ' + extra.join('、') : ''), 'ok');
+    setTimeout(() => go('dataset.html', {ds: r.dsid}), 700);
+  } finally {
+    busy(btn, false);
+  }
+}
+
+async function doDemo(btn) {
+  busy(btn, true, '生成中…');
+  try {
+    const n = Number(document.getElementById('demoMonths').value) || 3;
+    const r = await call('import_demo',
+      document.getElementById('demoMonth').value.trim() || '2026-09',
+      document.getElementById('demoName').value.trim(), n);
+    if (!r.ok) return fail(r, '载入失败');
+    toast('已载入演示数据 ' + r.rows + ' 条 / ' + (r.months || []).length + ' 个月 / ' +
+      (r.instruments || []).length + ' 台仪器', 'ok');
+    setTimeout(() => go('dataset.html', {ds: r.dsid}), 500);
+  } finally {
+    busy(btn, false);
+  }
+}
+
+</script>
+</body>
+</html>

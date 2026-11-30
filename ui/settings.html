@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设置 · 检验科室内质控月报</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="wrap narrow" style="max-width:900px">
+  <div class="splash">正在加载…</div>
+  <div id="boot" style="display:none">
+    <h1>设置</h1>
+    <p class="lead">这里的改动直接影响界面与导出的 Word，换医院部署时改这一页即可。</p>
+
+    <div class="card" id="licCard" data-pro-only>
+      <h2>授权</h2>
+      <div class="lic-line">
+        <span class="lic-badge" id="licBadge">读取中…</span>
+        <span class="muted" id="licDetail"></span>
+      </div>
+      <p class="muted" style="margin:8px 0 0" id="licHint">
+        医院名称、试用与有效期都由授权码决定，不能在设置里改。
+      </p>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="btnActivate">输入激活码</button>
+        <button class="btn ghost" id="btnCopyMc">复制本机识别码</button>
+        <button class="btn ghost" id="btnDeactivate" style="display:none">注销本机授权</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>医院与科室</h2>
+      <div class="grid2">
+        <div class="field"><label>医院名称<span data-pro-only>（由授权决定）</span></label>
+          <input type="text" id="cName" placeholder="填写本院名称，用于报告抬头与水印" data-open-editable></div>
+        <div class="field"><label>科室</label>
+          <input type="text" id="cDept" placeholder="检验科"></div>
+        <div class="field"><label>院区（可选）</label>
+          <input type="text" id="cCampus" placeholder="如：东院区"></div>
+        <div class="field"><label>报告默认标题</label>
+          <input type="text" id="cTitle" placeholder="检验科室内质控月度总结报告"></div>
+      </div>
+      <div class="field" style="margin-bottom:0">
+        <label>院徽（显示在左上角与 Word 封面）</label>
+        <div style="display:flex;align-items:center;gap:14px">
+          <div style="width:64px;height:64px;border:1px dashed var(--line-2);border-radius:8px;
+               display:flex;align-items:center;justify-content:center;background:#FAFAF8">
+            <img id="logoPrev" style="max-width:56px;max-height:56px;display:none" alt="">
+            <span class="muted" id="logoNone" style="font-size:11px">无</span>
+          </div>
+          <button class="btn" id="btnLogo">选择图片…</button>
+          <button class="btn ghost" id="btnLogoClear">清除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>自建项目</h2>
+      <p class="muted" style="margin-top:-6px">
+        WS/T 403—2024 与 2026 EQA 计划都没有收录、由本院自己定靶值的项目。
+        登记后「当前数据 → 靶值与 SD」的<b>依据显示「自建」</b>，导入时也不再提示「未匹配」。
+        多数情况在<b>导入页的「项目匹配」里选「＋ 新增自定义项目」</b>就能顺手登记，这里用于查漏和取消登记。
+      </p>
+      <div class="tbl-wrap" style="max-height:260px;overflow:auto">
+        <table id="cusTable">
+          <thead><tr><th>项目名称</th><th class="num" style="text-align:right">目标 CV%</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="addrow" style="margin-top:10px">
+        <input type="text" id="cusName" placeholder="项目名称，与导入文件里保持一致" style="flex:1 1 320px">
+        <input type="number" step="any" id="cusCv" placeholder="目标 CV%（可空）" style="flex:0 0 160px">
+        <button class="btn sm primary" id="btnCusAdd">登记为自建</button>
+        <span class="muted" id="cusHint" style="font-size:12px"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>默认 CV 依据</h2>
+      <p class="muted" style="margin-top:-6px">
+        决定「当前数据 → 靶值与 SD」里目标 CV 默认按哪份标准取，也决定 CV 达标判定与月报结论。
+        选中的标准<b>先查</b>，该项目没收录时自动回落到另一份，两份都没有才按 6.67% 兜底。
+      </p>
+      <div class="cv-opts" id="cvBasisList"></div>
+      <div class="tbl-wrap" style="margin-top:12px">
+        <table class="cv-tbl" id="cvPreview">
+          <colgroup><col style="width:28%"><col style="width:24%"><col style="width:24%"><col style="width:24%"></colgroup>
+          <thead><tr>
+            <th>项目示例</th><th data-b="wst">WS/T 优先</th><th data-b="eqa">EQA 优先</th><th data-b="custom">自建</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted" id="cvNote" style="margin:10px 0 0;font-size:12px"></p>
+      <p class="muted" style="margin:6px 0 0;font-size:12px">
+        两表同名收录的 45 项里有 40 项目标 CV 不同（钾 2.5% → 2.0%、HDL/LDL 6.0% → 10.0%），
+        切换会改变自动算出的 SD 与 CV 达标结论。已手工存过 SD 的行不会被覆盖，仍按你设的值判；
+        <span data-pro-only>仪器间比对 / 试剂批间差的允许偏差仍是「WS/T 允许偏倚 → TEa/4 → 2SD」三层标准，不受此开关影响。
+        </span>保存后回到「当前数据」页刷新即可看到新依据。
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>界面配色</h2>
+      <p class="muted" style="margin-top:-6px">只改主色，浅色底与描边会自动派生。</p>
+      <div class="swatch" id="swatch"></div>
+    </div>
+
+    <div class="card">
+      <h2>报告栏目</h2>
+      <p class="muted" style="margin-top:-6px">取消勾选的栏目不会出现在新生成的报告中，章节编号会自动顺延，不会跳号。已生成的报告打开时也会按实际栏目重新编号，不必重新生成。</p>
+      <div class="sect-list" id="sectList"></div>
+      <p class="muted" style="margin:10px 0 0;font-size:12px">
+        本月发生失控的项目会自动各附一张 L-J 质控图，不再限制张数；在报告里删掉某条失控记录后，图上对应的点也会一并去掉。
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>历史回顾栏目</h2>
+      <p class="muted" style="margin-top:-6px">
+        控制「历史回顾」页显示哪些模块，以及导出回顾 Word / Excel 时写哪几章。
+        取消勾选的模块在页面里不显示卡片、导出文件里也不出现，与上面月报的「报告栏目」互不影响。
+      </p>
+      <div class="sect-list" id="histSectList"></div>
+      <p class="muted" style="margin:10px 0 0;font-size:12px"
+         data-basic-text="「失控项目分析小结」只在有失控项目时才出现，即使勾选也不会写空章节。">
+        「失控项目分析小结」「仪器间比对」「试剂批间差总结」都只在数据满足条件时才出现
+        （有失控、有两台以上仪器同项目、换过试剂批号），即使勾选也不会写空章节。
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>质控规则</h2>
+      <p class="muted" style="margin-top:-6px">逐条开关、调阈值、改严重度。改动只影响之后生成的报告；已有报告可在报告页「按当前规则重算」。</p>
+      <div class="preset-row" id="rulePresets"></div>
+      <table class="rule-tbl" id="ruleTbl"></table>
+      <div class="rule-hint" id="ruleNote" style="margin-top:10px"></div>
+      <div class="ov-chips" id="ovChips"></div>
+      <div style="display:flex;gap:10px;margin-top:12px;align-items:center">
+        <button class="btn primary sm" id="btnSaveRules">保存规则</button>
+        <span class="muted" id="ruleSaved"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Sigma 自动推荐</h2>
+      <p class="muted" style="margin-top:-6px">σ =（TEa − |偏倚|）/ CV。σ 越高，所需的规则越少、质控次数也越少；σ 偏低应先改进方法性能，而不是一味加规则。</p>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn sm" id="btnSigma">扫描当前数据集</button>
+        <span class="muted" id="sigmaHint">按最近一次统计的项目计算</span>
+      </div>
+      <div id="sigmaBox" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card tight">
+      <h3>存储位置</h3>
+      <div class="muted" style="line-height:2">
+        数据目录：<span id="dataDir" style="user-select:text"></span><br>
+        导出目录：<span id="expDir" style="user-select:text"></span>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn sm" id="btnOpenExp">打开导出文件夹</button>
+        <button class="btn sm ghost" id="btnOpenData">打开数据文件夹</button>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:30px">
+      <button class="btn primary" id="btnSave">保存设置</button>
+      <span class="muted" id="verInfo"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+const COLORS = ['#185FA5', '#0F6E56', '#534AB7', '#A32D2D', '#854F0B', '#2C2C2A'];
+let STATE = null;
+let RL = null;        // 规则注册表 + 预设
+let RULESET = null;   // 编辑中的规则集
+let SIGMA = null;     // 最近一次 σ 扫描结果
+let SECT_LIST = [];   // 栏目表，用于实时推算章节号
+const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
+
+function metaOf(code) {
+  return ((RL && RL.registry) || []).find(x => x.code === code) || {};
+}
+function val(r, m, k, dflt) {
+  if (r[k] != null) return r[k];
+  const p = (m && m.param) || {};
+  return p[k] != null ? p[k] : dflt;
+}
+function numInput(k, v, step) {
+  return '<input type="number" data-k="' + k + '" step="' + (step || 1) + '" value="' + v + '">';
+}
+function fmt(v, d) {
+  return (v == null || isNaN(v)) ? '—' : Number(v).toFixed(d);
+}
+function paramHtml(r, m) {
+  const seg = h => '<span class="pseg">' + h + '</span>';
+  if (m.type === 'single') {
+    return seg('±' + numInput('limit', val(r, m, 'limit', 2), '0.1') + 's');
+  }
+  if (m.type === 'range') {
+    return seg('&gt;' + numInput('range', val(r, m, 'range', 4), '0.5') + 's');
+  }
+  let h = '';
+  if (Number(val(r, m, 'limit', 0)) > 0) {
+    h += seg('±' + numInput('limit', val(r, m, 'limit', 1), '0.5') + 's');
+  }
+  h += seg('连续' + numInput('n', val(r, m, 'n', 2)) + '点');
+  if (r.code === '2of3-2s') {
+    h += seg('其中' + numInput('k', val(r, m, 'k', 2)) + '点');
+  }
+  return h;
+}
+function scopeHtml(r, m) {
+  if (m.type === 'single') return '<span class="muted">单点</span>';
+  if (m.type === 'range') return '<span class="muted">同批跨水平</span>';
+  const opts = (RL.scopes || []).filter(s => ['same_level', 'run', 'any'].indexOf(s.v) >= 0);
+  return '<select data-k="scope">' + opts.map(s =>
+    '<option value="' + s.v + '"' + (r.scope === s.v ? ' selected' : '') + '>' +
+    esc(s.label) + '</option>').join('') + '</select>';
+}
+function sevHtml(r) {
+  return '<select data-k="severity">' +
+    '<option value="reject"' + (r.severity === 'reject' ? ' selected' : '') + '>失控</option>' +
+    '<option value="warn"' + (r.severity === 'warn' ? ' selected' : '') + '>警告</option>' +
+    '</select>';
+}
+
+function renderRules() {
+  const t = document.getElementById('ruleTbl');
+  if (!t || !RULESET) return;
+  const body = RULESET.rules.map(r => {
+    const m = metaOf(r.code);
+    return '<tr data-code="' + r.code + '" class="' + (r.on ? '' : 'off') + '">' +
+      '<td><input type="checkbox" data-k="on"' + (r.on ? ' checked' : '') + '></td>' +
+      '<td><div class="rc">' + esc(r.code) + '</div><div class="rd">' + esc(m.title || '') + '</div></td>' +
+      '<td>' + paramHtml(r, m) + '</td>' +
+      '<td>' + scopeHtml(r, m) + '</td>' +
+      '<td>' + sevHtml(r) + '</td>' +
+      '<td><div class="rd">' + esc(m.desc || '') + '</div></td>' +
+      '</tr>';
+  }).join('');
+  t.innerHTML = '<thead><tr><th style="width:32px">启用</th><th style="width:130px">规则</th>' +
+    '<th style="width:206px">参数</th><th style="width:148px">判定范围</th>' +
+    '<th style="width:74px">严重度</th><th>说明</th></tr></thead><tbody>' + body + '</tbody>';
+  t.querySelectorAll('tr[data-code]').forEach(tr => {
+    tr.querySelector('[data-k=on]').onchange = e => {
+      tr.classList.toggle('off', !e.target.checked);
+      updateRuleNote();
+    };
+  });
+}
+
+function collectRules() {
+  const out = [];
+  document.querySelectorAll('#ruleTbl tr[data-code]').forEach(tr => {
+    const r = { code: tr.dataset.code, on: tr.querySelector('[data-k=on]').checked };
+    const sev = tr.querySelector('[data-k=severity]');
+    if (sev) r.severity = sev.value;
+    const sc = tr.querySelector('[data-k=scope]');
+    if (sc) r.scope = sc.value;
+    ['limit', 'n', 'k', 'range'].forEach(k => {
+      const el = tr.querySelector('[data-k=' + k + ']');
+      if (el) r[k] = Number(el.value);
+    });
+    out.push(r);
+  });
+  return out;
+}
+
+function renderPresets() {
+  const box = document.getElementById('rulePresets');
+  if (!box) return;
+  box.innerHTML = '';
+  ((RL && RL.presets) || []).forEach(p => {
+    const b = document.createElement('button');
+    b.className = 'preset-btn' + (RULESET.preset === p.id ? ' on' : '');
+    b.textContent = p.name;
+    b.title = p.note || '';
+    b.onclick = () => {
+      const on = new Set(p.on);
+      RULESET.rules = RULESET.rules.map(r => Object.assign({}, r, { on: on.has(r.code) }));
+      RULESET.preset = p.id;
+      RULESET.name = p.name;
+      renderRules(); renderPresets(); updateRuleNote();
+      toast('已套用「' + p.name + '」，记得点保存规则', 'ok');
+    };
+    box.appendChild(b);
+  });
+}
+
+function updateRuleNote() {
+  const el = document.getElementById('ruleNote');
+  if (!el || !RULESET) return;
+  const rows = document.getElementById('ruleTbl');
+  const on = rows ? collectRules().filter(r => r.on) : RULESET.rules.filter(r => r.on);
+  const warn = on.filter(r => r.severity === 'warn').map(r => r.code);
+  let txt = '当前启用 ' + on.length + ' 条：' + (on.map(r => r.code).join('、') || '无');
+  if (warn.length) txt += '（' + warn.join('、') + ' 仅作警告，不判失控）';
+  txt += '。跨水平规则会在同一批次的高低水平之间判定。';
+  el.textContent = txt;
+}
+
+function renderOvChips() {
+  const box = document.getElementById('ovChips');
+  if (!box) return;
+  const ov = (RULESET && RULESET.overrides) || {};
+  const keys = Object.keys(ov);
+  if (!keys.length) {
+    box.innerHTML = '<span class="muted" style="font-size:11.5px">' +
+      '暂无项目使用单独规则，全部跟随全局组合。</span>';
+    return;
+  }
+  box.innerHTML = keys.map(k => {
+    const name = (ov[k] && ov[k].name) || '自定义';
+    return '<span class="ov-chip"><b>' + esc(itemLabel(k)) + '</b>' + esc(name) +
+      '<button data-rm="' + esc(k) + '" title="恢复跟随全局">×</button></span>';
+  }).join('');
+  box.querySelectorAll('[data-rm]').forEach(b => {
+    b.onclick = () => { delete RULESET.overrides[b.dataset.rm]; renderOvChips(); };
+  });
+}
+
+function itemLabel(code) {
+  const x = SIGMA && (SIGMA.items || []).find(i => i.item_code === code);
+  return x ? x.item_name : code;
+}
+
+async function saveRules(btn) {
+  if (!RULESET) return;
+  RULESET.rules = collectRules();
+  busy(btn, true, '保存中…');
+  try {
+    const r = await call('save_ruleset', RULESET);
+    if (!r.ok) return fail(r, '保存规则失败');
+    RULESET = r.ruleset;
+    renderRules(); renderPresets(); renderOvChips(); updateRuleNote();
+    const t = new Date();
+    document.getElementById('ruleSaved').textContent =
+      '已保存 ' + String(t.getHours()).padStart(2, '0') + ':' +
+      String(t.getMinutes()).padStart(2, '0');
+    toast('规则已保存，新生成的报告按此判定', 'ok');
+  } finally {
+    busy(btn, false);
+  }
+}
+
+async function scanSigma(btn) {
+  busy(btn, true, '计算中…');
+  try {
+    const r = await call('sigma_scan');
+    if (!r.ok) {
+      document.getElementById('sigmaBox').innerHTML =
+        '<span class="muted">' + esc(r.error || '扫描失败') + '</span>';
+      return toast(r.error || '扫描失败', 'info');
+    }
+    SIGMA = r;
+    renderSigma();
+  } finally {
+    busy(btn, false);
+  }
+}
+
+function sigClass(s) {
+  if (s == null) return 'd';
+  if (s >= 6) return 'a';
+  if (s >= 5) return 'b';
+  if (s >= 4) return 'c';
+  return 'd';
+}
+
+function renderSigma() {
+  const box = document.getElementById('sigmaBox');
+  if (!box) return;
+  if (!SIGMA || !SIGMA.items.length) {
+    box.innerHTML = '<span class="muted">没有可计算的项目</span>';
+    return;
+  }
+  const b = SIGMA.bands || {};
+  document.getElementById('sigmaHint').textContent =
+    '共 ' + SIGMA.items.length + ' 个分组：≥6σ ' + (b.b6 || 0) + '　5~6σ ' + (b.b5 || 0) +
+    '　4~5σ ' + (b.b4 || 0) + '　<4σ ' + (b.lt4 || 0);
+  const rows = SIGMA.items.map(x => {
+    const s = x.sigma;
+    return '<tr>' +
+      '<td>' + esc(x.item_name) + '</td>' +
+      '<td>' + esc(x.level || '') + '</td>' +
+      '<td class="num">' + fmt(x.cv, 2) + '</td>' +
+      '<td class="num">' + fmt(x.bias, 2) + '</td>' +
+      '<td class="num">' + x.tea + '</td>' +
+      '<td class="num"><span class="sig ' + sigClass(s) + '">' +
+        (s == null ? '—' : s.toFixed(1)) + '</span></td>' +
+      '<td>' + esc(x.level_txt) + '</td>' +
+      '<td><button class="btn sm ghost" data-apply="' + esc(x.item_code) + '">套用</button></td>' +
+      '</tr>';
+  }).join('');
+  box.innerHTML = '<div class="sigma-wrap"><table class="sigma-tbl"><thead><tr><th>项目</th><th>水平</th>' +
+    '<th style="text-align:right">CV%</th><th style="text-align:right">偏倚%</th>' +
+    '<th style="text-align:right">TEa%</th><th style="text-align:right">σ</th>' +
+    '<th>建议</th><th style="width:56px"></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="rule-hint" style="margin-top:10px">「套用」只给该项目设单独规则，' +
+    '不影响其他项目；点「保存规则」后才生效。σ 值按当前月份实测 CV 与偏倚计算，' +
+    '偏倚取自靶值比对，若靶值本身就是当月推算值，σ 会偏乐观。</div>';
+  box.querySelectorAll('[data-apply]').forEach(btn => {
+    btn.onclick = () => applySigma(btn.dataset.apply);
+  });
+}
+
+function applySigma(code) {
+  const x = SIGMA && (SIGMA.items || []).find(i => i.item_code === code);
+  if (!x || !RULESET) return;
+  const codes = x.codes || [];
+  RULESET.overrides = RULESET.overrides || {};
+  RULESET.overrides[code] = {
+    name: 'σ 推荐（' + (x.sigma == null ? '—' : x.sigma.toFixed(1)) + 'σ）',
+    rules: RULESET.rules.map(r => Object.assign({}, r, { on: codes.indexOf(r.code) >= 0 })),
+  };
+  renderOvChips();
+  toast(x.item_name + ' 已设为单独规则，记得保存', 'ok');
+}
+
+bootPage('settings', async () => {
+  const r = await call('get_settings');
+  if (!r.ok) return fail(r, '设置加载失败');
+  STATE = r.config;
+  document.getElementById('boot').style.display = '';
+
+  document.getElementById('cName').value = r.config.hospital.name || '';
+  document.getElementById('cDept').value = r.config.hospital.dept || '';
+  document.getElementById('cCampus').value = r.config.hospital.campus || '';
+  document.getElementById('cTitle').value = r.config.report.title || '';
+  document.getElementById('dataDir').textContent = r.data_dir;
+  document.getElementById('expDir').textContent = r.export_dir;
+
+  setLogo(r.logo_src);
+  renderSwatch(r.config.theme.primary);
+  renderSections(r.sections, r.config.report.sections);
+  renderHistSections(r.hist_sections, (r.config.history || {}).sections || {});
+  // 默认 CV 依据放在规则表之前渲染，页面就绪时这张卡片和数据一起到位
+  let cvp = {ok: false};
+  try { cvp = await call('cv_preview'); } catch (e) { /* 预览失败不拖累整页 */ }
+  renderCvBasis((cvp.ok ? cvp.options : r.cv_options) || [], r.cv_basis,
+                cvp.ok ? cvp.rows : [],
+                cvp.ok ? cvp.notes : {[r.cv_basis]: r.cv_note || ''});
+
+  document.getElementById('btnSave').onclick = e => save(e.target);
+  // 普通版（开源线）无授权卡片，跳过授权相关绑定；高级版照常。
+  if (!window.__openSource) {
+    document.getElementById('btnActivate').onclick = () => go('activate.html', {back: 'settings.html'});
+    document.getElementById('btnCopyMc').onclick = copyMachine;
+    document.getElementById('btnDeactivate').onclick = deactivateLic;
+    try {
+      renderLicense(await call('license_info'));
+    } catch (e) { /* 授权状态拿不到不影响其他设置 */ }
+  }
+  document.getElementById('btnLogo').onclick = pickLogo;
+  document.getElementById('btnLogoClear').onclick = clearLogo;
+  document.getElementById('btnOpenExp').onclick = () => call('reveal_folder', 'export');
+  document.getElementById('btnOpenData').onclick = () => call('reveal_folder', 'data');
+
+  const rl = await call('get_ruleset');
+  if (rl.ok) {
+    RL = rl; RULESET = rl.ruleset;
+    renderPresets(); renderRules(); renderOvChips(); updateRuleNote();
+  }
+  document.getElementById('btnSaveRules').onclick = e => saveRules(e.target);
+  document.getElementById('btnSigma').onclick = e => scanSigma(e.target);
+  bindCustomItems();
+
+  const a = await call('about');
+  if (a.ok) document.getElementById('verInfo').textContent =
+    'V' + a.version + '　Python ' + a.python;
+});
+
+function setLogo(src) {
+  const img = document.getElementById('logoPrev');
+  const none = document.getElementById('logoNone');
+  if (src) { img.src = src; img.style.display = ''; none.style.display = 'none'; }
+  else { img.style.display = 'none'; none.style.display = ''; }
+}
+
+function renderSwatch(current) {
+  const box = document.getElementById('swatch');
+  box.innerHTML = '';
+  COLORS.forEach(c => {
+    const b = document.createElement('button');
+    b.style.background = c;
+    if (c.toLowerCase() === String(current).toLowerCase()) b.classList.add('on');
+    b.title = c;
+    b.onclick = () => {
+      STATE.theme.primary = c;
+      document.querySelectorAll('#swatch button').forEach(x => x.classList.remove('on'));
+      b.classList.add('on');
+      applyTheme(STATE);
+    };
+    box.appendChild(b);
+  });
+}
+
+/* 授权信息卡片。院名、试用天数、有效期全部来自授权码，这里只读展示。 */
+function renderLicense(st) {
+  const b = document.getElementById('licBadge');
+  const d = document.getElementById('licDetail');
+  const hint = document.getElementById('licHint');
+  if (!b) return;
+  st = st || {};
+  if (st.mode === 'activated') {
+    b.className = 'lic-badge ok';
+    b.textContent = '已激活';
+    d.textContent = (st.hospital || '') + '　授权号 ' + (st.lic_id || '—') +
+      '　有效期至 ' + (st.expires || '—') +
+      (st.days_left != null ? '（剩 ' + st.days_left + ' 天）' : '');
+    hint.textContent = '到期前 30 天抬头会变黄提醒。续期只需粘贴新的激活码，原有数据与设置都不受影响。';
+  } else if (st.mode === 'trial') {
+    b.className = 'lic-badge warn';
+    b.textContent = '试用中';
+    d.textContent = '剩余 ' + (st.trial_days_left || 0) + ' 天　·　真实数据还可导入 ' +
+      (st.imports_left || 0) + ' 次（演示数据不限次）';
+    hint.textContent = '试用期内医院名称显示为 demo。激活后立刻换成授权医院名，已导入的数据都保留。';
+  } else {
+    b.className = 'lic-badge bad';
+    b.textContent = '未激活';
+    d.textContent = st.reason || '授权不可用';
+    hint.textContent = '原有数据不会丢失，粘贴激活码即可继续使用。';
+  }
+  // 只有真激活过才需要「注销」：试用状态下没有授权码可摘，按钮也就没意义
+  const dbtn = document.getElementById('btnDeactivate');
+  if (dbtn) dbtn.style.display = st.mode === 'activated' ? '' : 'none';
+}
+
+/* ---------------------------------------------------------------- 自建项目 */
+async function bindCustomItems() {
+  const btn = document.getElementById('btnCusAdd');
+  if (!btn || btn.dataset.bound) return;
+  btn.dataset.bound = '1';
+  document.getElementById('cusHint').textContent = '目标 CV 留空时按 TEa 20% 的 1/3 起步';
+  btn.onclick = async () => {
+    const name = document.getElementById('cusName').value.trim();
+    if (!name) return toast('先填项目名称', 'error');
+    busy(btn, true, '登记中…');
+    const r = await call('save_custom_item', name, document.getElementById('cusCv').value || null);
+    busy(btn, false);
+    if (!r.ok) return fail(r, '登记失败');
+    document.getElementById('cusName').value = '';
+    document.getElementById('cusCv').value = '';
+    toast('已登记自建项目：' + name, 'ok');
+    paintCustomItems();
+  };
+  paintCustomItems();
+}
+
+async function paintCustomItems() {
+  const tb = document.querySelector('#cusTable tbody');
+  if (!tb) return;
+  const r = await call('custom_items');
+  const items = (r && r.items) || [];
+  if (!items.length) {
+    tb.innerHTML = '<tr><td colspan="3" class="muted" style="padding:12px">' +
+      '还没有自建项目。导入时标准里没有的项目，在「项目匹配」里选「＋ 新增自定义项目」即可。</td></tr>';
+    return;
+  }
+  tb.innerHTML = items.map(x =>
+    '<tr data-name="' + esc(x.name) + '"><td>' + esc(x.name) + '</td>' +
+    '<td class="num" style="text-align:right">' + (x.cv == null ? '<span class="muted">按 6.67% 起步</span>' : x.cv) + '</td>' +
+    '<td style="text-align:right"><button class="btn sm ghost" data-act="del">取消</button></td></tr>'
+  ).join('');
+  tb.querySelectorAll('tr[data-name]').forEach(tr => {
+    tr.querySelector('[data-act=del]').onclick = async e => {
+      const name = tr.dataset.name;
+      const yes = await confirmBox('取消「' + name + '」的自建登记？已导入的数据不受影响，只是依据改回按标准/默认口径。', '取消登记');
+      if (!yes) return;
+      busy(e.target, true, '…');
+      const rr = await call('delete_custom_item', name);
+      busy(e.target, false);
+      if (!rr.ok) return fail(rr, '取消失败');
+      toast('已取消自建登记：' + name, 'ok');
+      paintCustomItems();
+    };
+  });
+}
+
+/* 注销授权：换医院、换电脑、退还设备时用。数据一行不动，只摘掉授权码。
+   试用进度跟着原记录走 —— 注销不能当「续试用」用，所以确认框里把这点写明。 */
+async function deactivateLic(e) {
+  const btn = e.currentTarget;
+  const ok = await confirmBox(
+    '注销本机授权？注销后回到未激活状态，已导入的数据、报告和设置全部保留；' +
+    '试用进度不会被重置，若试用期已结束，需要粘贴新的激活码才能继续使用。',
+    '确认注销');
+  if (!ok) return;
+  busy(btn, true, '注销中…');
+  try {
+    const r = await call('deactivate_license');
+    if (!r || !r.ok) return toast((r && (r.reason || r.error)) || '注销失败', 'error');
+    toast('已注销本机授权，界面即将刷新', 'ok');
+    setTimeout(() => location.reload(), 900);
+  } catch (err) {
+    toast('注销失败：' + err.message, 'error');
+  } finally {
+    busy(btn, false);
+  }
+}
+
+async function copyMachine() {  try {
+    const r = await call('machine_code');
+    if (!r || !r.ok) return toast('读取本机识别码失败', 'error');
+    const ok = await copyText(r.code);
+    toast(ok ? '已复制本机识别码：' + r.code : '请手动记录：' + r.code, ok ? 'ok' : 'error');
+  } catch (e) {
+    toast('读取失败：' + e.message, 'error');
+  }
+}
+
+function renderSections(list, on) {
+  const box = document.getElementById('sectList');
+  SECT_LIST = list || [];
+  box.innerHTML = '';
+  SECT_LIST.forEach(s => {
+    const d = document.createElement('label');
+    d.className = 'sect-item';
+    d.innerHTML = '<input type="checkbox" data-k="' + esc(s.key) + '"' +
+      (on[s.key] ? ' checked' : '') + '><span data-lbl></span>';
+    d.querySelector('input').addEventListener('change', renumberSections);
+    box.appendChild(d);
+  });
+  renumberSections();
+}
+
+function renderHistSections(list, on) {
+  const box = document.getElementById('histSectList');
+  box.innerHTML = '';
+  (list || []).forEach(s => {
+    const d = document.createElement('label');
+    d.className = 'sect-item';
+    d.innerHTML = '<input type="checkbox" data-hk="' + esc(s.key) + '"' +
+      (on[s.key] !== false ? ' checked' : '') + '><span>' + esc(s.label) + '</span>';
+    const cb = d.querySelector('input');
+    // 历史回顾的栏目没有章节号，只需跟着勾选状态变灰
+    const sync = () => d.classList.toggle('off', !cb.checked);
+    cb.addEventListener('change', sync);
+    sync();
+    box.appendChild(d);
+  });
+}
+
+// V0.40：默认 CV 依据（三档）+ 项目示例预览。切换前先把数值差异摆出来，
+// 免得存完才发现钾从 2.5% 变成 2.0%、HDL 从 6% 变成 10%。
+let CV_BASIS = 'wst';
+let CV_NOTES = {};
+const CV_DESC = {
+  wst: '卫生行业标准「允许不精密度」优先（81 项）；该项目没收录时回落 2026 EQA 计划的 TEa ÷ 3。默认口径，与旧版本一致。',
+  eqa: '2026 EQA 计划允许总误差 ÷ 3 优先（275 项）；没收录时回落 WS/T 403—2024 允许不精密度。',
+  custom: '全部项目一律不套标准：在「自建项目」里登记过 CV 的用登记值，其余按 6.67% 起步，可在「当前数据 → 靶值与 SD」逐行改。'
+};
+function renderCvBasis(options, cur, rows, notes) {
+  CV_BASIS = cur || 'wst';
+  CV_NOTES = notes || {};
+  const box = document.getElementById('cvBasisList');
+  box.innerHTML = '';
+  (options || []).forEach(o => {
+    const d = document.createElement('label');
+    d.className = 'cv-opt' + (o.key === CV_BASIS ? ' on' : '');
+    d.dataset.b = o.key;
+    d.innerHTML = '<input type="radio" name="cvBasis" value="' + esc(o.key) + '"' +
+      (o.key === CV_BASIS ? ' checked' : '') + '><span><b>' + esc(o.label) +
+      '</b><small>' + esc(CV_DESC[o.key] || '') + '</small></span>';
+    d.querySelector('input').addEventListener('change', () => {
+      CV_BASIS = o.key; syncCvBasis();
+    });
+    box.appendChild(d);
+  });
+  const tb = document.querySelector('#cvPreview tbody');
+  tb.innerHTML = '';
+  (rows || []).forEach(r => {
+    const tr = document.createElement('tr');
+    let html = '<td>' + esc(r.name) + '</td>';
+    ['wst', 'eqa', 'custom'].forEach(b => {
+      const v = (r.vals || {})[b] || {};
+      const s = v.src || '';
+      const tag = s.indexOf('WS/T') === 0 ? 'WS/T' : (s.indexOf('EQA') >= 0 ? 'EQA'
+        : (s === '自建' ? '自建' : '兜底'));
+      html += '<td data-b="' + b + '">' + (v.cv == null ? '—' : Number(v.cv).toFixed(2) + '%') +
+        '<small>' + tag + '</small></td>';
+    });
+    tr.innerHTML = html;
+    tb.appendChild(tr);
+  });
+  syncCvBasis();
+}
+function syncCvBasis() {
+  document.querySelectorAll('#cvBasisList .cv-opt').forEach(d =>
+    d.classList.toggle('on', d.dataset.b === CV_BASIS));
+  document.querySelectorAll('#cvPreview [data-b]').forEach(el =>
+    el.classList.toggle('on', el.dataset.b === CV_BASIS));
+  document.getElementById('cvNote').textContent = '当前生效：' + (CV_NOTES[CV_BASIS] || '');
+}
+
+// 章节号按「当前勾选的栏目」现算，算法与生成报告时一致：
+// 取消一栏后后面的章节自动顺延，设置页显示的就是报告里会出现的编号。
+function renumberSections() {
+  let n = 0;
+  const used = {};
+  SECT_LIST.forEach(s => {
+    const input = document.querySelector('#sectList input[data-k="' + s.key + '"]');
+    if (!input) return;
+    const item = input.parentNode;
+    const on = input.checked;
+    let pre = '';
+    if (s.head && on) {
+      if (!(s.ch in used)) { n += 1; used[s.ch] = n; }
+      pre = (CN_NUM[used[s.ch] - 1] || used[s.ch]) + '、';
+    } else if (!s.head && on && s.ch === '') {
+      pre = '附：';
+    }
+    item.querySelector('[data-lbl]').textContent = pre + s.label;
+    item.classList.toggle('off', !on);
+  });
+}
+
+async function pickLogo() {
+  const btn = document.getElementById('btnLogo');
+  busy(btn, true, '选择中…');
+  try {
+    const r = await call('pick_logo');
+    if (!r.ok) {
+      if (!r.cancelled) fail(r, '设置院徽失败');
+      return;
+    }
+    setLogo(r.src);
+    window.__logoSrc = r.src;
+    brandName(window.__cfg || {});
+    toast('院徽已更新', 'ok');
+  } finally {
+    busy(btn, false);
+  }
+}
+
+async function clearLogo() {
+  const r = await call('clear_logo');
+  if (!r.ok) return fail(r, '清除失败');
+  setLogo('');
+  window.__logoSrc = '';
+  const lg = document.getElementById('brandLogo');
+  if (lg) lg.style.display = 'none';
+  toast('已清除院徽', 'ok');
+}
+
+async function save(btn) {
+  const sections = {};
+  document.querySelectorAll('#sectList input[data-k]').forEach(i => {
+    sections[i.dataset.k] = i.checked;
+  });
+  const histSections = {};
+  document.querySelectorAll('#histSectList input[data-hk]').forEach(i => {
+    histSections[i.dataset.hk] = i.checked;
+  });
+  const payload = {
+    hospital: {
+      name: document.getElementById('cName').value.trim(),
+      dept: document.getElementById('cDept').value.trim(),
+      campus: document.getElementById('cCampus').value.trim(),
+    },
+    theme: { primary: (STATE.theme && STATE.theme.primary) || '#185FA5' },
+    cv_basis: CV_BASIS,
+    report: {
+      title: document.getElementById('cTitle').value.trim(),
+      sections: sections,
+    },
+    history: { sections: histSections },
+  };
+  busy(btn, true, '保存中…');
+  try {
+    const r = await call('save_settings', payload);
+    if (!r.ok) return fail(r, '保存失败');
+    STATE = r.config;
+    window.__cfg = r.config;
+    applyTheme(r.config);
+    brandName(r.config);
+    toast('设置已保存', 'ok');
+  } finally {
+    busy(btn, false);
+  }
+}
+</script>
+</body>
+</html>

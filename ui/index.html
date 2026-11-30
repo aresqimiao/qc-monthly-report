@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工作台 · 检验科室内质控月报</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="wrap">
+  <div class="splash">正在启动…</div>
+  <div id="boot" style="display:none">
+    <h1>工作台</h1>
+    <p class="lead">导入本月质控数据 → 核对靶值 → 生成可编辑的质控月报并导出 Word。</p>
+
+    <div class="card tight disc-card">
+      <h3>免责声明</h3>
+      <div class="note" id="discTxt">
+        本工具依据导入的质控数据自动生成统计结果与文字建议，仅供室内质量控制管理与持续改进参考，
+        不作为患者检验结果判定或临床诊断的依据；报告结论、失控原因与纠正措施须经科室质控负责人审核确认后方可归档。
+        数据准确性以原始 LIS / 中间件记录为准。
+      </div>
+    </div>
+
+    <div class="steps">
+      <div class="step link" data-step="import" tabindex="0" role="button" title="点击进入导入页">
+        <div class="n">1</div><div class="t">导入质控数据</div>
+        <div class="d">Excel / CSV 长表或宽表，自动识别批号与水平</div>
+        <div class="go">点击进入导入 →</div></div>
+      <div class="step link" data-step="target" tabindex="0" role="button" title="点击核对靶值">
+        <div class="n">2</div><div class="t">核对靶值与 SD</div>
+        <div class="d">缺失时可先用本月数据推算，标注为暂定值</div>
+        <div class="go" id="goTarget">点击核对靶值 →</div></div>
+      <div class="step link" data-step="report" tabindex="0" role="button" title="点击生成报告">
+        <div class="n">3</div><div class="t">生成报告并导出</div>
+        <div class="d">章节逐段可改，改动后不会被重算覆盖</div>
+        <div class="go" id="goReport">点击生成报告 →</div></div>
+    </div>
+
+    <div class="row">
+      <div class="col">
+        <div class="card">
+          <h2>质控数据集</h2>
+          <div id="dsBox"></div>
+        </div>
+      </div>
+      <div class="col" style="max-width:440px">
+        <div class="card">
+          <h2>已生成报告</h2>
+          <div id="repBox"></div>
+        </div>
+        <div class="card tight">
+          <h3>关于口径</h3>
+          <div class="note">判定用「设定 SD」，当月计算 SD 仅用于分析；1-2s 为警告不判失控；
+            R-4s 仅在同一批次的不同水平之间成立。这三条固定写在程序里，避免各人算法不一致。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let DS = [], RPS = [];
+// 勾选状态放在页面级：重绘列表后按 id 还原，删到一半刷新也不会丢选择
+const SEL = { ds: new Set(), rp: new Set() };
+
+bootPage('index', async (boot) => {
+  const r = await call('workbench');
+  window.__dbg = JSON.stringify({
+    ok: r && r.ok, error: r && r.error,
+    ds: (r && r.datasets || []).length, rp: (r && r.reports || []).length,
+  });
+  if (!r.ok) return fail(r, '工作台加载失败');
+  document.getElementById('boot').style.display = '';
+  // 免责声明以后台常量为准，和 Word / Excel 导出首页保持一字不差
+  if (boot && boot.disclaimer) document.getElementById('discTxt').textContent = boot.disclaimer;
+  DS = r.datasets || [];
+  RPS = r.reports || [];
+  renderDatasets(DS);
+  renderReports(RPS);
+  bindSteps();
+  bindBulk();
+});
+
+// 三个步骤卡片点一下就能进对应页面；没数据时统一退回导入页，不让点进空页面
+function bindSteps() {
+  document.querySelectorAll('.step[data-step]').forEach(el => {
+    if (el.dataset.bound) return;
+    el.dataset.bound = '1';
+    const act = () => stepGo(el.dataset.step);
+    el.addEventListener('click', act);
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); }
+    });
+  });
+  const gt = document.getElementById('goTarget');
+  if (gt) gt.textContent = DS.length ? '点击核对靶值 →' : '还没有数据，先去导入 →';
+  const gr = document.getElementById('goReport');
+  if (gr) gr.textContent = RPS.length ? '点击继续编辑报告 →'
+    : (DS.length ? '点击生成报告 →' : '还没有数据，先去导入 →');
+}
+
+function stepGo(step) {
+  if (step === 'import') return go('import.html');
+  if (step === 'target') {
+    return DS.length ? go('dataset.html', { ds: DS[0].id }) : go('import.html');
+  }
+  if (step === 'report') {
+    if (RPS.length) return go('report_edit.html', { id: RPS[0].id });
+    if (DS.length) return go('report_new.html', { ds: DS[0].id });
+    return go('import.html');
+  }
+}
+
+function bulkBar(kind, delText) {
+  const d = document.createElement('div');
+  d.className = 'bulk';
+  // 常显：没有勾选时按钮置灰，「全选」随时可点
+  d.innerHTML =
+    '<label class="bulk-all"><input type="checkbox" data-all="' + kind + '">' +
+    '<span>全选</span></label>' +
+    '<span>已选 <b>0</b> 项</span><span class="grow"></span>' +
+    '<button class="btn sm danger" data-bulk="del" disabled>' + delText + '</button>' +
+    '<button class="btn sm ghost" data-bulk="clear" disabled>取消选择</button>';
+  return d;
+}
+
+function renderDatasets(list) {
+  const box = document.getElementById('dsBox');
+  box.innerHTML = '';
+  SEL.ds.clear();
+  if (!list.length) {
+    box.appendChild(emptyState('还没有数据',
+      '没有真实质控文件时，可以先载入演示数据集，把报告链路走通',
+      '去导入', () => go('import.html')));
+    return;
+  }
+  box.appendChild(bulkBar('ds', '删除选中'));
+  const wrap = document.createElement('div');
+  wrap.className = 'tbl-wrap';
+  wrap.innerHTML =
+    '<table><thead><tr>' +
+    '<th class="pick-col"><input type="checkbox" data-all="ds" title="全选" aria-label="全选数据集"></th>' +
+    '<th>数据集</th><th>来源</th><th class="num">记录数</th>' +
+    '<th>时间范围</th><th style="text-align:right">操作</th></tr></thead><tbody>' +
+    list.map(d =>
+      '<tr><td class="pick-col"><input type="checkbox" data-pick="ds" value="' + d.id +
+      '" aria-label="选择 ' + esc(d.name) + '"></td>' +
+      '<td><a href="dataset.html#ds=' + d.id + '">' + esc(d.name) + '</a></td>' +
+      '<td><span class="tag ' + (d.source === 'demo' ? 'warn' : 'info') + '">' + esc(d.source || '手动') + '</span></td>' +
+      '<td class="num">' + (d.n || 0) + '</td>' +
+      '<td class="muted">' + esc(d.period_start || '') + ' ~ ' + esc(d.period_end || '') + '</td>' +
+      '<td style="text-align:right;white-space:nowrap">' +
+      '<button class="btn sm primary" data-act="new" data-id="' + d.id + '">生成报告</button> ' +
+      '<button class="btn sm ghost" data-act="del" data-id="' + d.id + '" data-name="' + esc(d.name) + '">删除</button>' +
+      '</td></tr>').join('') +
+    '</tbody></table>';
+  box.appendChild(wrap);
+  wrap.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const id = b.dataset.id;
+    if (b.dataset.act === 'new') return go('report_new.html', {ds: id});
+    if (b.dataset.act === 'del') {
+      const yes = await confirmBox('删除数据集「' + b.dataset.name + '」及其 ' +
+        '全部质控记录与靶值？已生成的报告不受影响。', '删除');
+      if (!yes) return;
+      busy(b, true, '删除中…');
+      const r = await call('delete_dataset', Number(id));
+      busy(b, false);
+      if (!r.ok) return fail(r, '删除失败');
+      toast('已删除', 'ok');
+      await refreshLists();
+    }
+  });
+}
+
+function renderReports(list) {
+  const box = document.getElementById('repBox');
+  box.innerHTML = '';
+  SEL.rp.clear();
+  if (!list.length) {
+    box.innerHTML = '<div class="muted">暂无报告。导入数据后可生成。</div>';
+    return;
+  }
+  box.appendChild(bulkBar('rp', '删除选中'));
+  // 列表装在可滚动的面板里：报告再多也不会把整页拉长，右下角还能拖动改高度
+  const wrap = document.createElement('div');
+  wrap.className = 'list-scroll';
+  list.forEach(r => {
+    const row = document.createElement('div');
+    row.className = 'rep-row';
+    row.innerHTML =
+      '<input type="checkbox" class="pick-in" data-pick="rp" value="' + r.id +
+      '" aria-label="选择 ' + esc(r.title) + '">' +
+      '<div style="flex:1;min-width:0">' +
+      '<a href="report_edit.html#id=' + r.id + '" class="rep-title">' + esc(r.title) + '</a>' +
+      '<div class="muted">' + esc(r.month || '') + ' · ' + esc(r.dept || '') + ' · ' + esc(r.updated_at || '') + '</div>' +
+      '</div>' +
+      '<button class="btn sm" data-id="' + r.id + '">Word</button>';
+    wrap.appendChild(row);
+    row.querySelector('button').addEventListener('click', e => exportDocx(r.id, e.target));
+  });
+  box.appendChild(wrap);
+}
+
+/* ---------------- 批量选择与删除 ----------------
+   两块列表共用一套逻辑：kind=ds/rp，勾选状态存在 SEL 里，
+   重绘后按 id 还原，避免删完一批后剩下的选择状态错位。 */
+function bindBulk() {
+  [['ds', 'dsBox'], ['rp', 'repBox']].forEach(([kind, boxId]) => {
+    const box = document.getElementById(boxId);
+    if (!box || box.dataset.bulkBound) return;
+    box.dataset.bulkBound = '1';
+    box.addEventListener('change', e => {
+      const t = e.target;
+      if (t.dataset && t.dataset.all === kind) {
+        SEL[kind].clear();
+        if (t.checked) {
+          box.querySelectorAll('input[data-pick]').forEach(i => SEL[kind].add(Number(i.value)));
+        }
+      } else if (t.dataset && t.dataset.pick === kind) {
+        const v = Number(t.value);
+        if (t.checked) SEL[kind].add(v); else SEL[kind].delete(v);
+      } else {
+        return;
+      }
+      // 无论点的是单条还是全选，都按 SEL 统一刷一遍：复选框、整行高亮、计数
+      syncPicks(kind);
+      updateSel(kind);
+    });
+    box.addEventListener('click', e => {
+      const b = e.target.closest('[data-bulk]');
+      if (!b) return;
+      if (b.dataset.bulk === 'clear') {
+        SEL[kind].clear();
+        syncPicks(kind);
+        updateSel(kind);
+      } else {
+        delSelected(kind, b);
+      }
+    });
+  });
+}
+
+// 把 SEL 的勾选状态刷到界面：复选框 + 整行高亮 + 「已选 N 项」
+function syncPicks(kind) {
+  const box = document.getElementById(kind === 'ds' ? 'dsBox' : 'repBox');
+  box.querySelectorAll('input[data-pick]').forEach(i => {
+    const on = SEL[kind].has(Number(i.value));
+    i.checked = on;
+    const row = i.closest('tr') || i.closest('.rep-row');
+    if (row) row.classList.toggle('sel', on);
+  });
+}
+
+function updateSel(kind) {
+  const box = document.getElementById(kind === 'ds' ? 'dsBox' : 'repBox');
+  const bar = box.querySelector('.bulk');
+  if (!bar) return;
+  const n = SEL[kind].size;
+  bar.classList.toggle('on', n > 0);
+  const b = bar.querySelector('b');
+  if (b) b.textContent = n;
+  bar.querySelectorAll('button[data-bulk]').forEach(x => x.disabled = !n);
+  const items = box.querySelectorAll('input[data-pick]');
+  // 表头与批量条各有一个全选框，两边都要跟着走
+  box.querySelectorAll('input[data-all]').forEach(all => {
+    all.checked = n > 0 && n === items.length;
+    all.indeterminate = n > 0 && n < items.length;
+  });
+}
+
+async function delSelected(kind, btn) {
+  const ids = Array.from(SEL[kind]);
+  if (!ids.length) return;
+  const isDs = kind === 'ds';
+  const pool = isDs ? DS : RPS;
+  const label = id => {
+    const o = pool.find(x => x.id === id) || {};
+    return o.name || o.title || ('#' + id);
+  };
+  const msg = isDs
+    ? '删除选中的 ' + ids.length + ' 个数据集？其全部质控记录与靶值会一并删除，已生成的报告不受影响。'
+    : '删除选中的 ' + ids.length + ' 份报告？报告里已填写的内容会一并删除，且不可恢复。';
+  const yes = await confirmBox(msg, '删除');
+  if (!yes) return;
+  busy(btn, true, '删除中…');
+  try {
+    const r = await call(isDs ? 'delete_datasets' : 'delete_reports', ids);
+    if (!r || !r.ok) return fail(r || {}, '删除失败');
+    const skip = r.skipped || [];
+    if (skip.length) {
+      const detail = skip.slice(0, 2).map(s => label(s.id) + '：' + (s.error || '删除失败')).join('；');
+      toast('已删除 ' + r.deleted + ' 项，' + skip.length + ' 项未删 —— ' +
+        detail + (skip.length > 2 ? ' 等' : ''), 'error');
+    } else {
+      toast('已删除 ' + r.deleted + ' 项', 'ok');
+    }
+    await refreshLists();
+  } finally {
+    busy(btn, false);
+  }
+}
+
+// 删完重新拉一遍两块列表；当前数据集/报告被删掉时，抬头入口也要跟着置灰
+async function refreshLists() {
+  const w = await call('workbench');
+  if (w.ok) {
+    DS = w.datasets || [];
+    RPS = w.reports || [];
+  }
+  renderDatasets(DS);
+  renderReports(RPS);
+  bindSteps();
+  try {
+    const b = await call('bootstrap');
+    if (b && b.ok) applyCurrent(b.current);
+  } catch (e) { /* 抬头刷新失败不影响列表 */ }
+}
+</script>
+</body>
+</html>

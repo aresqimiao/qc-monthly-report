@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>生成报告 · 检验科室内质控月报</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="wrap narrow" style="max-width:860px">
+  <div class="splash">正在加载…</div>
+  <div id="boot" style="display:none">
+    <h1>生成质控月报</h1>
+    <p class="lead">报告按「数据自动计算 + 文字规则生成」装配，生成后每一节都可以修改。</p>
+
+    <div class="card">
+      <div class="grid2">
+        <div class="field">
+          <label>报告标题</label>
+          <input type="text" id="fTitle">
+        </div>
+        <div class="field">
+          <label>质控月份</label>
+          <select id="fMonth"></select>
+        </div>
+        <div class="field">
+          <label>医院名称</label>
+          <input type="text" id="fLab" placeholder="如：示例医院">
+        </div>
+        <div class="field">
+          <label>科室 / 专业组</label>
+          <input type="text" id="fDept" placeholder="检验科">
+        </div>
+        <div class="field">
+          <label>院区（可选）</label>
+          <input type="text" id="fCampus" placeholder="如：东院区">
+        </div>
+        <div class="field">
+          <label>报告日期</label>
+          <input type="date" id="fDate">
+        </div>
+        <div class="field">
+          <label>质控负责人 / 报告人</label>
+          <input type="text" id="fAuthor" placeholder="姓名">
+        </div>
+        <div class="field">
+          <label>审核人</label>
+          <input type="text" id="fReviewer" placeholder="科室负责人">
+        </div>
+      </div>
+
+      <div class="field" style="margin:16px 0 0;max-width:360px">
+        <label>L-J 质控图范围</label>
+        <select id="fChart">
+          <option value="reject">仅失控项目（默认）</option>
+          <option value="all">当月全部项目</option>
+        </select>
+        <div class="muted" id="chartTip" style="font-size:11.5px;margin-top:5px;line-height:1.5"></div>
+      </div>
+
+      <div class="note" style="margin:14px 0 4px" id="secNote"></div>
+    </div>
+
+    <div class="card" id="instCard" style="margin-top:16px;display:none">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <h3 style="margin:0">纳入的仪器</h3>
+        <span class="muted" id="instSum" style="font-size:12px"></span>
+        <span style="flex:1"></span>
+        <button class="btn sm ghost" id="btnInstAll">全选</button>
+        <button class="btn sm ghost" id="btnInstNone">全不选</button>
+      </div>
+      <div class="note" style="margin:8px 0 10px">
+        数据集里有几台仪器时，可以只给其中一台出报告，也可以合并出一份。
+        不选仪器＝不按仪器限定，等于全部纳入。
+      </div>
+      <div class="pk-chips" id="instBox"></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <h3 style="margin:0">纳入本月报告的专业组与项目</h3>
+        <span class="muted" id="pickSum" style="font-size:12px"></span>
+        <span style="flex:1"></span>
+        <button class="btn sm ghost" id="btnAll">全选</button>
+        <button class="btn sm ghost" id="btnNone">全不选</button>
+      </div>
+      <div class="note" style="margin:8px 0 12px">
+        默认全部勾选。取消整个专业组即该组不进报告；只取消某几个项目时，其余项目照常生成。
+        报告里的统计口径（在控率、CV 达标率、失控次数）只按勾选范围计算。
+      </div>
+
+      <div id="pickBox"></div>
+    </div>
+
+    <div style="margin-top:18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="btn primary" id="btnCreate">生成报告</button>
+      <button class="btn ghost" id="btnBack">返回数据集</button>
+      <span class="muted" id="createTip" style="font-size:12px"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+let DSID = 0;
+let GROUPS = [];
+let INSTS = [];                 // [{name,n,items,group,groups}]
+const PICK_G = new Set();       // 选中的专业组
+const PICK_I = new Set();       // 选中的项目代码
+const PICK_N = new Set();       // 选中的仪器（空=不限定）
+
+bootPage('report_new', async () => {
+  DSID = Number(q('ds')) || 0;
+  if (!DSID) { toast('缺少数据集参数', 'error'); return go('index.html'); }
+
+  const r = await call('report_form', DSID);
+  if (!r.ok) { toast(r.error || '加载失败', 'error'); return setTimeout(() => go('index.html'), 1200); }
+
+  document.getElementById('boot').style.display = '';
+  document.getElementById('fTitle').value = r.defaults.title || '';
+  document.getElementById('fLab').value = r.defaults.lab_name || '';
+  document.getElementById('fDept').value = r.defaults.dept || '检验科';
+  document.getElementById('fCampus').value = r.defaults.campus || '';
+  document.getElementById('fDate').value = r.today || '';
+
+  const sel = document.getElementById('fMonth');
+  sel.innerHTML = (r.months || []).map(m => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('')
+    || '<option value="">无可用月份</option>';
+
+  GROUPS = r.groups || [];
+  INSTS = r.instruments || [];
+  GROUPS.forEach(g => {
+    PICK_G.add(g.name);
+    g.items.forEach(it => PICK_I.add(it.code));
+  });
+  if (INSTS.length > 1) {
+    document.getElementById('instCard').style.display = '';
+    INSTS.forEach(x => PICK_N.add(x.name));
+    document.getElementById('btnInstAll').onclick = () => {
+      INSTS.forEach(x => PICK_N.add(x.name)); renderInst(); renderPick();
+    };
+    document.getElementById('btnInstNone').onclick = () => { PICK_N.clear(); renderInst(); renderPick(); };
+    renderInst();
+  }
+  renderPick();
+
+  const secs = (window.__cfg && window.__cfg.report && window.__cfg.report.sections) || {};
+  const on = Object.keys(secs).filter(k => secs[k]).length;
+  document.getElementById('secNote').innerHTML =
+    '本次将生成 <b>' + on + '</b> 个栏目（可在「设置」里增减）。报告会附上 Levey-Jennings 质控图：' +
+    '默认只画发生失控的项目，也可切换为当月全部项目；' +
+    '失控明细中的「原因分析 / 纠正措施 / 验证结果」留空，需按实际处置情况填写。';
+
+  document.getElementById('btnAll').onclick = () => {
+    GROUPS.forEach(g => { PICK_G.add(g.name); g.items.forEach(it => PICK_I.add(it.code)); });
+    renderPick();
+  };
+  document.getElementById('btnNone').onclick = () => {
+    PICK_G.clear(); PICK_I.clear(); renderPick();
+  };
+  document.getElementById('btnCreate').onclick = e => create(e.target);
+  document.getElementById('btnBack').onclick = () => go('dataset.html', {ds: DSID});
+  document.getElementById('fChart').onchange = updateChartTip;
+});
+
+/* 仪器勾选：同一项目在多台仪器上都做时，可以只纳入其中一台 */
+function renderInst() {
+  const box = document.getElementById('instBox');
+  if (!box) return;
+  box.innerHTML = INSTS.map(x =>
+    '<label class="pk-chip' + (PICK_N.has(x.name) ? ' on' : '') + '">' +
+    '<input type="checkbox" data-inst="' + esc(x.name) + '"' + (PICK_N.has(x.name) ? ' checked' : '') + '>' +
+    '<span>' + esc(x.name) + '</span>' +
+    '<em>' + esc(x.group || '') + '</em>' +
+    '<i>' + (x.items || 0) + ' 项目 / ' + (x.n || 0) + ' 条</i></label>').join('') ||
+    '<span class="muted">没有仪器信息</span>';
+  box.onchange = e => {
+    const t = e.target.closest('input[data-inst]');
+    if (!t) return;
+    const nm = t.dataset.inst;
+    if (t.checked) PICK_N.add(nm); else PICK_N.delete(nm);
+    renderInst();
+    renderPick();
+  };
+  const sum = document.getElementById('instSum');
+  if (sum) {
+    sum.textContent = PICK_N.size === INSTS.length
+      ? '全部 ' + INSTS.length + ' 台（合并出一份）'
+      : (PICK_N.size ? '已选 ' + PICK_N.size + ' / ' + INSTS.length + ' 台' : '未选仪器＝不限定');
+  }
+}
+
+/* 项目在选中仪器上有没有数据；用于过滤清单与实际条数 */
+function instHit(it) {
+  if (!PICK_N.size || PICK_N.size === INSTS.length) return true;
+  return (it.instruments || []).some(x => PICK_N.has(x));
+}
+function instN(it) {
+  if (!PICK_N.size || PICK_N.size === INSTS.length) return it.n || 0;
+  return (it.instruments || []).reduce((s, x) => s + (PICK_N.has(x) ? ((it.by_inst || {})[x] || 0) : 0), 0);
+}
+
+function renderPick() {
+  const box = document.getElementById('pickBox');
+  box.innerHTML = GROUPS.map((g, gi) => {
+    const its = g.items.filter(instHit);
+    if (!its.length) return '';
+    const on = PICK_G.has(g.name);
+    const sel = its.filter(it => PICK_I.has(it.code)).length;
+    const gn = its.reduce((s, it) => s + instN(it), 0);
+    const chips = its.map(it =>
+      '<label class="pk-chip' + (PICK_I.has(it.code) ? ' on' : '') + '">' +
+      '<input type="checkbox" data-gi="' + gi + '" data-code="' + esc(it.code) + '"' +
+      (PICK_I.has(it.code) ? ' checked' : '') + '>' +
+      '<span>' + esc(it.name) + '</span><em>' + esc(it.code) + '</em>' +
+      '<i>' + instN(it) + ' 条' + (it.instruments && it.instruments.length > 1 &&
+        PICK_N.size === INSTS.length && INSTS.length > 1 ? ' · ' + it.instruments.length + ' 台' : '') +
+      '</i></label>').join('');
+    return '<div class="pk-group">' +
+      '<label class="pk-head"><input type="checkbox" data-g="' + gi + '"' + (on ? ' checked' : '') + '>' +
+      '<b>' + esc(g.name) + '组</b>' +
+      '<span class="muted">' + sel + '/' + its.length + ' 项 · ' + gn + ' 条结果</span></label>' +
+      '<div class="pk-chips">' + chips + '</div></div>';
+  }).join('') || '<div class="muted">当前仪器与筛选条件下没有可用的质控数据</div>';
+
+  const n_items = [...PICK_I].filter(code => {
+    const it = GROUPS.flatMap(g => g.items).find(x => x.code === code);
+    return !it || instHit(it);
+  }).length;
+  const n_g = GROUPS.filter(g => PICK_G.has(g.name) && g.items.some(instHit)).length;
+  const n_rows = GROUPS.filter(g => PICK_G.has(g.name))
+    .reduce((s, g) => s + g.items.filter(it => PICK_I.has(it.code)).reduce((a, b) => a + instN(b), 0), 0);
+  document.getElementById('pickSum').textContent =
+    '已选 ' + n_g + ' 个组 / ' + n_items + ' 个项目 / ' + n_rows + ' 条结果' +
+    (PICK_N.size && PICK_N.size < INSTS.length ? '（' + [...PICK_N].join('、') + '）' : '');
+  document.getElementById('createTip').textContent =
+    n_items ? '' : '未选择任何项目，将无法生成报告';
+  updateChartTip();
+
+  box.onchange = e => {
+    const t = e.target;
+    if (t.dataset.g !== undefined) {           // 组勾选：整组联动
+      const g = GROUPS[Number(t.dataset.g)];
+      if (t.checked) { PICK_G.add(g.name); g.items.forEach(it => PICK_I.add(it.code)); }
+      else { PICK_G.delete(g.name); g.items.forEach(it => PICK_I.delete(it.code)); }
+      renderPick();
+    } else if (t.dataset.code) {               // 项目勾选：组状态跟着变
+      const g = GROUPS[Number(t.dataset.gi)];
+      if (t.checked) { PICK_I.add(t.dataset.code); PICK_G.add(g.name); }
+      else { PICK_I.delete(t.dataset.code); }
+      if (!g.items.some(it => PICK_I.has(it.code))) PICK_G.delete(g.name);
+      renderPick();
+    }
+  };
+}
+
+/* 「当月全部项目」是一张一张画，先算个张数提示一下耗时 */
+function updateChartTip() {
+  const scope = document.getElementById('fChart').value;
+  const tip = document.getElementById('chartTip');
+  if (!tip) return;
+  let n = 0;
+  GROUPS.forEach(g => {
+    if (!PICK_G.has(g.name)) return;
+    g.items.forEach(it => { if (PICK_I.has(it.code) && instHit(it)) n += (it.n_levels || 1); });
+  });
+  tip.textContent = scope === 'all'
+    ? '按当前勾选约 ' + n + ' 张图（项目 × 水平 × 仪器各一张），生成时间会明显长一些。'
+    : '只画本月发生失控的项目，几个项目失控就出几张图；删掉失控记录后该点会从图上消失。';
+}
+
+async function create(btn) {
+  const month = document.getElementById('fMonth').value;
+  if (!month) return toast('没有可用的质控月份', 'error');
+  const items = [...PICK_I];
+  if (!items.length) return toast('至少勾选一个项目', 'error');
+  const total = GROUPS.reduce((s, g) => s + g.items.length, 0);
+  const groups = [...PICK_G];
+  const scope = document.getElementById('fChart').value;
+
+  busy(btn, true, scope === 'all' ? '正在逐项作图并装配，请稍候…' : '正在计算与装配…');
+  try {
+    const r = await call('create_report', DSID, {
+      title: document.getElementById('fTitle').value.trim(),
+      month: month,
+      lab_name: document.getElementById('fLab').value.trim(),
+      dept: document.getElementById('fDept').value.trim(),
+      campus: document.getElementById('fCampus').value.trim(),
+      author: document.getElementById('fAuthor').value.trim(),
+      reviewer: document.getElementById('fReviewer').value.trim(),
+      report_date: document.getElementById('fDate').value,
+      groups: groups,                       // 空数组＝不限
+      items: items.length === total ? [] : items,
+      instruments: (PICK_N.size && PICK_N.size < INSTS.length) ? [...PICK_N] : [],
+      chart_scope: scope,                   // reject＝仅失控项目；all＝当月全部项目
+    });
+    if (!r.ok) return fail(r, '生成失败');
+    toast('报告已生成：' + r.n_items + ' 个项目 / ' + r.points + ' 个质控点', 'ok');
+    setTimeout(() => go('report_edit.html', {id: r.rid}), 500);
+  } finally {
+    busy(btn, false);
+  }
+}
+</script>
+</body>
+</html>

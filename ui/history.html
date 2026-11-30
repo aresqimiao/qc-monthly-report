@@ -1,0 +1,1344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>历史回顾 · 检验科室内质控月报</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="wrap">
+  <div class="splash">正在整理历史数据…</div>
+  <div id="boot" style="display:none">
+    <h1>历史数据回顾</h1>
+    <p class="lead">把库里所有月份按月份汇总，可多选合并统计；选中的项目出逐月明细与趋势图。</p>
+
+    <div class="row">
+      <div class="col" style="flex:0 0 300px;min-width:270px">
+        <div class="card tight">
+          <h2 style="margin-bottom:6px">① 选择月份</h2>
+          <div class="seg" id="quickBox">
+            <button data-q="all">全选</button>
+            <button data-q="none">全不选</button>
+            <button data-q="3">近 3 月</button>
+            <button data-q="6">近 6 月</button>
+            <button data-q="year">本年</button>
+          </div>
+          <div class="mlist" id="monthBox"></div>
+          <div class="hint" id="monthHint"></div>
+        </div>
+
+        <div class="card tight" id="instCard" style="display:none">
+          <h2 style="margin-bottom:6px">仪器筛选</h2>
+          <div class="seg" id="instQuick">
+            <button data-q="all">全部仪器</button>
+            <button data-q="none">不限</button>
+          </div>
+          <div class="ilist" id="instBox"></div>
+          <div class="hint" id="instHint">可多选：两台同型号一起看趋势，或只看其中一台。</div>
+        </div>
+
+        <div class="card tight">
+          <h2 style="margin-bottom:6px">② 选择项目</h2>
+          <div class="field" style="margin-bottom:8px">
+            <select id="groupSel"><option value="">全部专业组</option></select>
+          </div>
+          <div class="seg" id="itemQuick">
+            <button data-q="all">全部项目</button>
+            <button data-q="none">清空</button>
+            <button data-q="reject">仅失控项目</button>
+          </div>
+          <div class="ilist" id="itemBox"></div>
+          <div class="hint">不勾选任何项目 = 统计全部项目。</div>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="card" id="sumCard" style="display:none">
+          <div class="cardbar">
+            <h2>汇总概览</h2>
+            <div class="acts">
+              <label class="chk" title="导出时把质控图一起写进文件">
+                <input type="checkbox" id="expChart" checked>含图表
+              </label>
+              <button class="btn sm" id="btnWord">导出 Word</button>
+              <button class="btn sm" id="btnXlsx">导出 Excel</button>
+            </div>
+          </div>
+          <div class="note" id="narr"></div>
+          <div class="kpis" id="kpis"></div>
+          <div class="hint" id="dupHint"></div>
+        </div>
+
+        <div class="card" id="summaryCard" style="display:none">
+          <div class="cardbar">
+            <h2>质控总结</h2>
+            <div class="acts">
+              <button class="btn sm ghost" id="btnSummaryManage">常用表述管理</button>
+              <button class="btn sm" id="btnSummaryReset">重新生成</button>
+            </div>
+          </div>
+          <p class="muted" style="margin:-6px 0 12px">针对所选月份与项目自动生成，四段均可直接编辑，导出 Word/Excel 时一并写入；常用表述点击插入到光标处。</p>
+          <div id="summaryBox"></div>
+        </div>
+
+        <div class="card" id="rejCard" style="display:none">
+          <div class="cardbar">
+            <h2>失控项目分析小结</h2>
+            <div class="acts">
+              <button class="btn sm ghost" id="btnRejManage">常用表述管理</button>
+              <button class="btn sm" id="btnRejReset">重新生成</button>
+            </div>
+          </div>
+          <p class="muted" style="margin:-6px 0 12px" id="rejTip"></p>
+          <div id="rejBox"></div>
+        </div>
+
+        <div class="card" id="cmpCard" style="display:none" data-pro-only>
+          <div class="cardbar">
+            <h2>仪器间比对</h2>
+            <div class="acts">
+              <button class="btn sm ghost" id="btnCmpManage">常用表述管理</button>
+            </div>
+          </div>
+          <p class="muted" style="margin:-6px 0 12px" id="cmpTip"></p>
+          <div id="cmpTextBox"></div>
+          <div class="tbl-wrap" style="max-height:420px;overflow:auto">
+            <table id="cmpTable">
+              <colgroup>
+                <col style="width:24%"><col style="width:6.5%"><col style="width:16%">
+                <col style="width:5%"><col style="width:8%"><col style="width:6%">
+                <col style="width:7.5%"><col style="width:9%"><col style="width:9%">
+                <col style="width:9%">
+              </colgroup>
+              <thead><tr><th>项目</th><th>水平</th><th>仪器</th><th class="num">n</th>
+                <th class="num">均值</th><th class="num">CV%</th><th class="num">偏差%</th>
+                <th class="num" title="允许偏差：① WS/T 403 允许偏倚 → ② TEa 的 1/4 → ③ 靶值 2SD">允许</th>
+                <th title="判定依据">依据</th><th>判定</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="cmpChartBox" style="margin-top:14px"></div>
+        </div>
+
+        <div class="card" id="lotCard" style="display:none" data-pro-only>
+          <div class="cardbar">
+            <h2>试剂批间差总结</h2>
+            <div class="acts">
+              <button class="btn sm ghost" id="btnLotManage">常用表述管理</button>
+            </div>
+          </div>
+          <p class="muted" style="margin:-6px 0 12px" id="lotTip"></p>
+          <div id="lotBox"></div>
+          <div class="tbl-wrap" style="max-height:420px;overflow:auto">
+            <table id="lotTable">
+              <colgroup>
+                <col style="width:20%"><col style="width:5.5%"><col style="width:13%">
+                <col style="width:11%"><col style="width:11.5%"><col style="width:4.5%">
+                <col style="width:7%"><col style="width:5.5%"><col style="width:7.5%">
+                <col style="width:7.5%"><col style="width:7%">
+              </colgroup>
+              <thead><tr><th>项目</th><th>水平</th><th>仪器</th>
+                <th title="试剂批号">试剂<br>批号</th>
+                <th title="该批号在本区间的启用日期">日期<br>区间</th>
+                <th class="num">n</th><th class="num">均值</th><th class="num">CV%</th>
+                <th class="num">批间<br>偏差%</th>
+                <th class="num" title="允许偏差：① WS/T 403 允许偏倚 → ② TEa 的 1/4 → ③ 靶值 2SD">允许</th>
+                <th>判定</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="lotChartBox" style="margin-top:14px"></div>
+        </div>
+
+        <div class="card" id="monCard" style="display:none">
+          <h2>月度对比</h2>
+          <div class="tbl-wrap">
+            <table id="monTable">
+              <thead><tr><th>月份</th><th class="num">质控点</th><th class="num">失控点</th>
+                <th class="num">警告</th><th class="num">在控率</th><th class="num">CV 达标率</th>
+                <th>归档</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" id="itemCard" style="display:none">
+          <h2>分项目明细</h2>
+          <p class="muted" style="margin-top:-6px" id="itemTip"></p>
+          <div class="tbl-wrap" style="max-height:560px;overflow:auto">
+            <table id="itemTable">
+              <colgroup>
+                <col style="width:16.6%"><col style="width:5%"><col style="width:10%">
+                <col style="width:9%"><col style="width:10%"><col style="width:4.5%">
+                <col style="width:7.5%"><col style="width:7.5%"><col style="width:6.5%">
+                <col style="width:6%"><col style="width:6%"><col style="width:4.5%">
+                <col style="width:6.9%">
+              </colgroup>
+              <thead><tr>
+                <th>项目</th><th>水平</th><th>仪器</th>
+                <th title="质控品批号">质控品<br>批号</th>
+                <th title="试剂批号">试剂<br>批号</th>
+                <th class="num">n</th><th class="num">均值</th><th class="num">靶值</th>
+                <th class="num">偏倚%</th><th class="num">CV%</th>
+                <th class="num" title="目标 CV（WS/T 403 允许不精密度，未收录按 EQA TEa÷3）">目标<br>CV</th>
+                <th class="num">失控</th><th>判定</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" id="chartCard" style="display:none">
+          <div class="cardbar">
+            <h2>质控图与月度趋势</h2>
+            <div class="acts">
+              <span class="hint" id="chartHint" style="margin:0"></span>
+              <button class="btn sm" id="btnAllChart">全部生成</button>
+            </div>
+          </div>
+          <p class="muted" style="margin:-6px 0 12px" id="chartTip"></p>
+          <div class="gallery" id="gal"></div>
+        </div>
+
+        <div class="empty" id="blank">
+          <div class="big">还没有可回顾的数据</div>
+          <div class="muted">先在「导入数据」里导入至少一个月的质控数据</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="phMask" class="mask" style="display:none"></div>
+<div id="popHost"></div>
+
+<script>
+const S = {
+  months: [],          // [{month, n_points, ...}]
+  items: [],
+  groups: [],
+  instruments: [],     // [{name,n,items,groups}]
+  pickMonths: new Set(),
+  pickItems: new Set(),
+  pickInsts: new Set(),
+  group: '',
+  timer: null,
+  seq: 0,
+  last: null,
+  plan: [],            // 出图任务清单
+  q: null,             // 本次统计用的筛选条件（取图、导出都按它）
+  io: null,            // 视口观察器
+  queue: [],
+  running: 0,
+  gen: 0,              // 图代次，选择一改旧响应就作废
+  summary: null,       // 质控总结四段文本 {overview,problem,action,plan}
+  sections: null,      // 设置页「历史回顾栏目」开关，null = 全开
+};
+
+/* 栏目开关：设置页取消勾选的模块，这里不显示卡片，导出也不写这一章 */
+function secOn(k) {
+  if (k === 'h_cmp' && !hasFeat('inst_compare')) return false;
+  if (k === 'h_lot' && !hasFeat('lot_compare')) return false;
+  return !S.sections || S.sections[k] !== false;
+}
+
+let PHRASES = {};
+const CAT_LABEL = {
+  h_overview: '概况总结', h_problem: '常见问题', h_action: '修正措施', h_plan: '未来计划',
+  h_item: '失控项目小结', h_cmp: '仪器间比对', h_lot: '试剂批间差',
+};
+
+/* 基础版不请求、也不开放这两个分类的常用表述 */
+function catKeys() {
+  return Object.keys(CAT_LABEL).filter(k =>
+    (k !== 'h_cmp' || hasFeat('inst_compare')) &&
+    (k !== 'h_lot' || hasFeat('lot_compare')));
+}
+
+function hideCards(ids) {
+  ids.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
+}
+
+async function loadPhrases() {
+  for (const cat of catKeys()) {
+    const r = await call('phrases', cat);
+    if (r && r.ok) PHRASES[cat] = r.items || [];
+  }
+  refreshAllChips();
+}
+
+bootPage('history', async () => {
+  const r = await call('history_index');
+  if (!r.ok) return fail(r, '历史数据读取失败');
+  document.getElementById('boot').style.display = '';
+  S.months = r.months || [];
+  S.items = r.items || [];
+  S.groups = r.groups || [];
+  S.instruments = r.instruments || [];
+  S.instGroups = r.inst_groups || {};
+
+  if (!S.months.length) {
+    document.getElementById('blank').style.display = '';
+    return;
+  }
+  document.getElementById('blank').style.display = 'none';
+
+  const gsel = document.getElementById('groupSel');
+  gsel.innerHTML = '<option value="">全部专业组</option>' +
+    S.groups.map(g => '<option value="' + esc(g) + '">' + esc(g) + '</option>').join('');
+  gsel.onchange = () => { S.group = gsel.value; renderItems(); refresh(); };
+
+  // 仪器筛选：只有一台仪器时不显示这张卡，免得占地方
+  if (S.instruments.length > 1) {
+    document.getElementById('instCard').style.display = '';
+    document.getElementById('instQuick').addEventListener('click', e => {
+      const b = e.target.closest('button[data-q]');
+      if (!b) return;
+      S.pickInsts.clear();
+      if (b.dataset.q === 'all') S.instruments.forEach(x => S.pickInsts.add(x.name));
+      renderInsts();
+      refresh();
+    });
+    document.getElementById('instBox').addEventListener('change', e => {
+      const cb = e.target.closest('input[data-inst]');
+      if (!cb) return;
+      if (cb.checked) S.pickInsts.add(cb.dataset.inst); else S.pickInsts.delete(cb.dataset.inst);
+      updateInstHint();
+      refresh();
+    });
+    renderInsts();
+  }
+
+  renderItems();
+  // 默认最近 6 个月，多数人看趋势就是看这个跨度
+  S.months.slice(0, 6).forEach(m => S.pickMonths.add(m.month));
+  renderMonths();
+  refresh();
+  loadPhrases();
+
+  document.getElementById('quickBox').addEventListener('click', e => {
+    const b = e.target.closest('button[data-q]');
+    if (!b) return;
+    const q = b.dataset.q;
+    S.pickMonths.clear();
+    if (q === 'all') S.months.forEach(m => S.pickMonths.add(m.month));
+    if (q === '3') S.months.slice(0, 3).forEach(m => S.pickMonths.add(m.month));
+    if (q === '6') S.months.slice(0, 6).forEach(m => S.pickMonths.add(m.month));
+    if (q === 'year') {
+      const y = (S.months[0].month || '').slice(0, 4);
+      S.months.filter(m => m.month.startsWith(y)).forEach(m => S.pickMonths.add(m.month));
+    }
+    renderMonths();
+    refresh();
+  });
+
+  document.getElementById('itemQuick').addEventListener('click', e => {
+    const b = e.target.closest('button[data-q]');
+    if (!b) return;
+    const q = b.dataset.q;
+    S.pickItems.clear();
+    if (q === 'all') S.items.forEach(i => S.pickItems.add(i.item_code));
+    if (q === 'reject') {
+      if (!S.last) return toast('先选好月份，等汇总出来再筛失控项目', 'info');
+      S.last.items.filter(i => i.n_reject > 0).forEach(i => S.pickItems.add(i.item_code));
+      if (!S.pickItems.size) return toast('所选月份没有失控项目', 'info');
+    }
+    renderItems();
+    refresh();
+  });
+
+  document.getElementById('monthBox').addEventListener('change', e => {
+    const cb = e.target.closest('input[data-m]');
+    if (!cb) return;
+    if (cb.checked) S.pickMonths.add(cb.dataset.m); else S.pickMonths.delete(cb.dataset.m);
+    updateMonthHint();
+    refresh();
+  });
+
+  document.getElementById('monthBox').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-arch]');
+    if (!b) return;
+    const m = b.dataset.arch;
+    const isAr = b.dataset.on === '1';
+    busy(b, true, '…');
+    const r = isAr ? await call('unarchive_month', m) : await call('archive_month', m, '');
+    busy(b, false);
+    if (!r.ok) return fail(r, isAr ? '取消归档失败' : '归档失败');
+    toast(isAr ? (m + ' 已取消归档') : (m + ' 已归档，该月数据集将不可删除'), 'ok');
+    const idx = await call('history_index');
+    if (idx.ok) { S.months = idx.months || []; renderMonths(); }
+  });
+
+  document.getElementById('itemBox').addEventListener('change', e => {
+    const cb = e.target.closest('input[data-i]');
+    if (!cb) return;
+    if (cb.checked) S.pickItems.add(cb.dataset.i); else S.pickItems.delete(cb.dataset.i);
+    refresh();
+  });
+
+  document.getElementById('btnWord').onclick = e => doExport('docx', e.currentTarget);
+  document.getElementById('btnXlsx').onclick = e => doExport('xlsx', e.currentTarget);
+  document.getElementById('btnAllChart').onclick = () => {
+    document.querySelectorAll('#gal .gal-item').forEach(el => {
+      if (!el.dataset.state) enqueue(el);
+    });
+  };
+  document.getElementById('btnSummaryManage').onclick = () => openManager('h_overview');
+  document.getElementById('btnSummaryReset').onclick = () => {
+    if (S.summary) renderSummaryCard(S.summary);
+    toast('已恢复为本次统计自动生成的内容', 'ok');
+  };
+  document.getElementById('btnRejManage').onclick = () => openManager('h_item');
+  document.getElementById('btnRejReset').onclick = () => {
+    if (!S.last) return;
+    renderReject(S.last);
+    toast('已恢复为本次统计自动生成的内容', 'ok');
+  };
+  const bc = document.getElementById('btnCmpManage');
+  if (bc) bc.onclick = () => openManager('h_cmp');
+  const bl = document.getElementById('btnLotManage');
+  if (bl) bl.onclick = () => openManager('h_lot');
+});
+
+async function doExport(fmt, btn) {
+  if (!S.q || !S.q.months.length) return toast('先选好月份再导出', 'info');
+  if (!S.last || !S.last.ok) return toast('还没有统计结果', 'info');
+  const withCharts = document.getElementById('expChart').checked;
+  busy(btn, true, withCharts ? '生成图表并导出…' : '导出中…');
+  const r = await call('history_export', fmt, S.q.months, S.q.items, S.q.group,
+    S.q.instruments || [], withCharts, collectSummary());
+  busy(btn, false);
+  if (!r.ok) return fail(r, '导出失败');
+  toast('已导出：' + r.name + (r.n_charts ? '（含 ' + r.n_charts + ' 张图）' : ''), 'ok');
+  showExport(r.path, r.name, fmt === 'xlsx' ? '已导出 Excel' : '已导出 Word');
+}
+
+function updateMonthHint() {
+  const n = S.pickMonths.size;
+  document.getElementById('monthHint').textContent = n
+    ? '已选 ' + n + ' 个月份'
+    : '至少选 1 个月份';
+}
+
+function renderMonths() {
+  const box = document.getElementById('monthBox');
+  box.innerHTML = S.months.map(m =>
+    '<div class="mrow">' +
+    '<input type="checkbox" data-m="' + esc(m.month) + '"' + (S.pickMonths.has(m.month) ? ' checked' : '') + '>' +
+    '<span class="mm">' + esc(m.month) + '</span>' +
+    (m.archived ? '<span class="tag info">已归档</span>' : '') +
+    '<span class="md">' + m.n_points + ' 点 / ' + m.n_items + ' 项</span>' +
+    '<button class="btn sm ghost" data-arch="' + esc(m.month) + '" data-on="' + (m.archived ? '1' : '0') + '">' +
+    (m.archived ? '取消' : '归档') + '</button>' +
+    '</div>').join('') || '<div class="muted" style="padding:10px">没有月份</div>';
+  updateMonthHint();
+}
+
+function renderItems() {
+  const box = document.getElementById('itemBox');
+  const list = S.items.filter(i => !S.group || i.group_name === S.group);
+  box.innerHTML = list.map(i =>
+    '<label class="irow"><input type="checkbox" data-i="' + esc(i.item_code) + '"' +
+    (S.pickItems.has(i.item_code) ? ' checked' : '') + '>' +
+    '<span>' + esc(i.item_name) + '</span>' +
+    '<span class="muted" style="margin-left:auto">' + esc(i.item_code) + '</span></label>'
+  ).join('') || '<div class="muted" style="padding:8px">无项目</div>';
+}
+
+function renderInsts() {
+  const box = document.getElementById('instBox');
+  if (!box) return;
+  const all = S.pickInsts.size === 0;
+  box.innerHTML = S.instruments.map(x =>
+    '<label class="irow"><input type="checkbox" data-inst="' + esc(x.name) + '"' +
+    (S.pickInsts.has(x.name) ? ' checked' : '') + '>' +
+    '<span>' + esc(x.name) + '</span>' +
+    '<span class="muted" style="margin-left:auto">' +
+    esc((x.groups || []).join('/') || '—') + ' · ' + (x.items || 0) + ' 项</span></label>'
+  ).join('') || '<div class="muted" style="padding:8px">无仪器</div>';
+  updateInstHint();
+}
+
+function updateInstHint() {
+  const el = document.getElementById('instHint');
+  if (!el) return;
+  const n = S.pickInsts.size;
+  el.textContent = n === 0
+    ? '不勾选＝不限仪器，等于全部纳入（' + S.instruments.length + ' 台）。'
+    : '已选 ' + n + ' / ' + S.instruments.length + ' 台：' + [...S.pickInsts].join('、');
+}
+
+function refresh() {
+  clearTimeout(S.timer);
+  S.timer = setTimeout(run, 260);   // 连续勾选时只跑最后一次，避免反复重算
+}
+
+async function run() {
+  const months = [...S.pickMonths].sort();
+  if (!months.length) {
+    hideCards(['sumCard', 'summaryCard', 'rejCard', 'cmpCard', 'lotCard', 'monCard', 'itemCard', 'chartCard']);
+    const b = document.getElementById('blank');
+    b.style.display = '';
+    b.innerHTML = '<div class="big">请选择左侧的月份</div>' +
+      '<div class="muted">可以多选，选中的月份会合并统计</div>';
+    return;
+  }
+  const my = ++S.seq;
+  document.getElementById('blank').style.display = 'none';
+  document.getElementById('sumCard').style.display = '';
+  document.getElementById('narr').textContent = '正在计算…';
+
+  const items = S.pickItems.size ? [...S.pickItems] : null;
+  const insts = S.pickInsts.size ? [...S.pickInsts] : [];
+  S.q = { months, items: items || [], group: S.group || '', instruments: insts };
+  // 图不在这一步生成：先要清单，界面滚到哪张再取哪张
+  const r = await call('history_analyze', months, items, S.group, insts, false);
+  if (my !== S.seq) return;                    // 有更新的请求，丢弃这次结果
+  if (!r.ok) {
+    document.getElementById('narr').textContent = r.error || '统计失败';
+    hideCards(['summaryCard', 'rejCard', 'cmpCard', 'lotCard', 'monCard', 'itemCard', 'chartCard']);
+    return;
+  }
+  S.last = r;
+  S.sections = r.sections || null;      // 设置页「历史回顾栏目」的开关
+  S.summary = r.summary || null;
+  renderSummary(r);
+  renderReject(r);
+  renderCmp(r);
+  renderLot(r);
+  renderMonthly(r);
+  renderItemTable(r);
+  renderCharts(r);
+  renderSummaryCard(S.summary);
+}
+
+function renderSummary(r) {
+  const ov = r.overview;
+  document.getElementById('narr').textContent = r.narrative;
+  const kpi = (v, k, cls) => '<div class="kpi ' + (cls || '') + '"><div class="v">' + v +
+    '</div><div class="k">' + k + '</div></div>';
+  document.getElementById('kpis').innerHTML =
+    kpi(ov.total_points, '质控点数') +
+    kpi(ov.n_items, '项目数') +
+    kpi(ov.n_instruments, '仪器数') +
+    kpi(r.months.length, '月份数') +
+    kpi(fmt(ov.in_control_rate, 2) + '%', '在控率',
+      ov.in_control_rate >= 99 ? 'good' : (ov.in_control_rate < 95 ? 'bad' : '')) +
+    kpi(ov.n_reject_points, '失控点', ov.n_reject_points ? 'bad' : 'good') +
+    kpi(ov.n_warn_events, '1-2s 警告') +
+    kpi(fmt(ov.cv_ok_rate, 1) + '%', 'CV 达标率');
+  const d = document.getElementById('dupHint');
+  d.textContent = r.n_dup
+    ? '提示：所选月份内有 ' + r.n_dup + ' 条重复记录（同一时间、同一测定值），已自动去重，避免重复导入同一个月导致点数翻倍。'
+    : '';
+  document.getElementById('sumCard').style.display = secOn('h_overview') ? '' : 'none';
+}
+
+function renderMonthly(r) {
+  const tb = document.querySelector('#monTable tbody');
+  const arch = {};
+  S.months.forEach(m => arch[m.month] = m.archived);
+  tb.innerHTML = r.monthly.map(m =>
+    '<tr><td>' + esc(m.month) + '</td>' +
+    '<td class="num">' + m.n_points + '</td>' +
+    '<td class="num">' + m.reject + '</td>' +
+    '<td class="num">' + m.warn + '</td>' +
+    '<td class="num">' + fmt(m.in_control_rate, 2) + '%</td>' +
+    '<td class="num">' + fmt(m.cv_ok_rate, 1) + '%</td>' +
+    '<td>' + (arch[m.month] ? '<span class="tag info">是</span>' : '<span class="tag mute">否</span>') + '</td>' +
+    '</tr>').join('');
+  document.getElementById('monCard').style.display = secOn('h_month') ? '' : 'none';
+}
+
+function renderItemTable(r) {
+  const tb = document.querySelector('#itemTable tbody');
+  tb.innerHTML = (r.items || []).map(i => {
+    const verdict = i.cv_ok ? '达标' : '超限';
+    return '<tr>' +
+      '<td>' + esc(i.item_name) + (i.unit ? '<span class="muted"> ' + esc(i.unit) + '</span>' : '') + '</td>' +
+      '<td>' + esc(i.level || '—') + '</td>' +
+      '<td class="muted"><span title="' + esc(i.instrument || '') + '">' +
+        esc(instShort(i.instrument)) + '</span></td>' +
+      '<td class="muted">' + esc(i.lot || '—') + '</td>' +
+      '<td class="muted">' + esc(i.reagent_lot || '—') + '</td>' +
+      '<td class="num">' + i.n + '</td>' +
+      '<td class="num">' + fmt(i.calc_mean, 2) + '</td>' +
+      '<td class="num">' + fmt(i.target_mean, 2) + '</td>' +
+      '<td class="num">' + (i.bias_pct == null ? '—' : (i.bias_pct >= 0 ? '+' : '') + i.bias_pct.toFixed(1)) + '</td>' +
+      '<td class="num">' + fmt(i.calc_cv, 2) + '</td>' +
+      '<td class="num">' + fmt(i.target_cv, 1) + '</td>' +
+      '<td class="num">' + (i.n_reject || 0) + '</td>' +
+      '<td><span class="tag ' + (i.cv_ok ? 'ok' : 'bad') + '">' + verdict + '</span></td>' +
+      '</tr>';
+  }).join('') || '<tr><td colspan="13" class="muted" style="padding:16px">无数据</td></tr>';
+  document.getElementById('itemTip').textContent =
+    '统计口径：均值/CV 按所选月份合并计算，判定用各批号的设定 SD；失控次数为各月独立判定后求和。' +
+    'CV 达标' + (r.cv_note || '按设置里的默认 CV 依据判定') + '（' + (r.items.length || 0) + ' 个分组）。';
+  document.getElementById('itemCard').style.display = secOn('h_items') ? '' : 'none';
+}
+
+/* ---------------------------------------------------------------- 质控总结 */
+const SUM_FIELDS = [
+  ['overview', 'h_overview', '概况总结'],
+  ['problem', 'h_problem', '常见问题'],
+  ['action', 'h_action', '修正措施'],
+  ['plan', 'h_plan', '未来计划'],
+];
+
+function collectSummary() {
+  const out = {};
+  document.querySelectorAll('#summaryBox textarea[data-key]').forEach(ta => {
+    out[ta.dataset.key] = ta.value;
+  });
+  const rej = {};
+  document.querySelectorAll('#rejBox textarea[data-rj]').forEach(ta => {
+    rej[ta.dataset.rj] = ta.value;
+  });
+  if (Object.keys(rej).length) out.reject = rej;
+  const cta = document.querySelector('#cmpTextBox textarea[data-cmp]');
+  if (cta) out.cmp = cta.value;
+  const lta = document.querySelector('#lotBox textarea[data-lot]');
+  if (lta) out.lot = lta.value;
+  return out;
+}
+
+/* ---------------------------------------------------------------- 失控项目小结 */
+S.rejGen = 0;
+
+function renderReject(r) {
+  const card = document.getElementById('rejCard');
+  const box = document.getElementById('rejBox');
+  const list = r.reject_items || [];
+  S.rej = list;
+  if (!list.length || !secOn('h_reject')) {
+    card.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  card.style.display = '';
+  document.getElementById('rejTip').textContent =
+    '所选区间有 ' + list.length + ' 个「项目 × 水平 × 仪器」分组出现质控失控（按失控次数排序）。' +
+    '文字由数据生成、可直接编辑，导出 Word / Excel 时一并写入；点常用表述插入到光标处。';
+
+  box.innerHTML = '';
+  list.forEach((it, k) => {
+    const seg = document.createElement('div');
+    seg.className = 'sum-seg';
+
+    const h = document.createElement('h3');
+    h.innerHTML = (k + 1) + '. ' + esc(it.item_name) +
+      (it.level ? '（' + esc(it.level) + '）' : '') +
+      (it.instrument ? ' <span class="muted" style="font-weight:400">· ' + esc(it.instrument) + '</span>' : '') +
+      ' <span class="tag bad">失控 ' + it.n_reject + ' 次</span>' +
+      (it.n_warn ? ' <span class="tag warn">警告 ' + it.n_warn + '</span>' : '') +
+      (it.cv_ok === false ? ' <span class="tag warn">CV 超限</span>' : '');
+    seg.appendChild(h);
+
+    const ta = document.createElement('textarea');
+    ta.className = 'body-edit';
+    ta.dataset.rj = it.chart_key;
+    ta.value = r.reject_text_edit && r.reject_text_edit[it.chart_key]
+      ? r.reject_text_edit[it.chart_key] : (it.text || '');
+    ta.style.minHeight = '74px';
+    ta.addEventListener('input', () => sizeTa(ta));
+    seg.appendChild(ta);
+
+    const tools = document.createElement('div');
+    tools.className = 'tools';
+    const lb = document.createElement('span');
+    lb.className = 'muted';
+    lb.style.fontSize = '11.5px';
+    lb.textContent = '常用表述（点击插入）：';
+    tools.appendChild(lb);
+    const pick = document.createElement('div');
+    pick.className = 'pick';
+    pick.dataset.cat = 'h_item';
+    pick.dataset.key = it.chart_key;
+    fillChips(pick, 'h_item', it.chart_key, ta);
+    tools.appendChild(pick);
+    seg.appendChild(tools);
+
+    if (it.has_chart) {
+      const ch = document.createElement('div');
+      ch.className = 'rej-chart';
+      ch.dataset.chart = it.chart_key;
+      ch.textContent = '排队出图…';
+      seg.appendChild(ch);
+    }
+    box.appendChild(seg);
+    sizeTa(ta);
+  });
+  loadRejCharts(list);
+}
+
+async function loadRejCharts(list) {
+  const gen = ++S.rejGen;
+  for (const it of list) {
+    if (!it.has_chart) continue;
+    const holder = document.querySelector('#rejBox .rej-chart[data-chart="' + it.chart_key + '"]');
+    const q = S.q;
+    if (!holder || !q) continue;
+    holder.textContent = '生成中…';
+    const r = await call('history_chart', it.chart_key, q.months, q.items, q.group,
+      q.instruments || []);
+    if (gen !== S.rejGen || !holder.isConnected) return;
+    if (!r || !r.ok || !r.src) {
+      holder.textContent = (r && r.error) || '出图失败';
+      holder.className = 'rej-chart err';
+      continue;
+    }
+    const img = document.createElement('img');
+    img.src = r.src;
+    img.alt = it.item_name;
+    holder.textContent = '';
+    holder.appendChild(img);
+  }
+}
+
+/* ---------------------------------------------------------------- 仪器间比对 */
+/* 依据列在窄表里放不下全称，缩成短标签，全称放 title 里 */
+const SRC_SHORT = {
+  'WS/T 403-2024 允许偏倚': 'WS/T',
+  '允许总误差 1/4': 'TEa/4',
+  '质控靶值 2SD': '2SD',
+  '无法判定': '—'
+};
+function srcShort(s) {
+  if (!s) return '—';
+  if (SRC_SHORT[s]) return SRC_SHORT[s];
+  if (s.indexOf('WS/T') === 0) return 'WS/T';
+  if (s.indexOf('总误差') >= 0) return 'TEa/4';
+  if (s.indexOf('2SD') >= 0) return '2SD';
+  return s.slice(0, 5);
+}
+
+function renderCmp(r) {
+  const card = document.getElementById('cmpCard');
+  if (!card || !hasFeat('inst_compare')) return;   // 基础版整块卡片已移除
+  const cmp = r.inst_cmp || {};
+  const rows = cmp.rows || [];
+  const tb = document.querySelector('#cmpTable tbody');
+  const box = document.getElementById('cmpTextBox');
+  const chartBox = document.getElementById('cmpChartBox');
+  if (!rows.length || !secOn('h_cmp')) {
+    card.style.display = 'none';
+    box.innerHTML = '';
+    tb.innerHTML = '';
+    chartBox.innerHTML = '';
+    return;
+  }
+  card.style.display = '';
+  S.cmp = cmp;
+  const sm = cmp.summary || {};
+  document.getElementById('cmpTip').textContent =
+    '同一项目在同一水平上由多台仪器开展时自动比对：以点数最多的仪器为参考，' +
+    '其余各台与它比均值。判定按 ① WS/T 403 允许偏倚 → ② 允许总误差的 1/4 → ③ 质控靶值 2SD 的顺序取标准。';
+
+  // 文字小结（可编辑）
+  box.innerHTML = '';
+  const seg = document.createElement('div');
+  seg.className = 'sum-seg';
+  const ta = document.createElement('textarea');
+  ta.className = 'body-edit';
+  ta.dataset.cmp = '1';
+  ta.value = sm.text || '';
+  ta.style.minHeight = '70px';
+  ta.addEventListener('input', () => sizeTa(ta));
+  seg.appendChild(ta);
+  const tools = document.createElement('div');
+  tools.className = 'tools';
+  const lb = document.createElement('span');
+  lb.className = 'muted';
+  lb.style.fontSize = '11.5px';
+  lb.textContent = '常用表述（点击插入）：';
+  tools.appendChild(lb);
+  const pick = document.createElement('div');
+  pick.className = 'pick';
+  pick.dataset.cat = 'h_cmp';
+  pick.dataset.key = 'cmp';
+  fillChips(pick, 'h_cmp', 'cmp', ta);
+  tools.appendChild(pick);
+  seg.appendChild(tools);
+  box.appendChild(seg);
+  sizeTa(ta);
+
+  // 明细表
+  let html = '';
+  rows.forEach(rr => {
+    const allow = rr.allow_pct;
+    rr.segs.forEach(s => {
+      let verdict, diffTxt;
+      if (s.ref) { verdict = '<span class="tag mute">参考</span>'; diffTxt = '—'; }
+      else if (s.diff_pct == null || allow == null) {
+        verdict = '<span class="tag mute">待定</span>'; diffTxt = '—';
+      } else {
+        verdict = s.ok ? '<span class="tag ok">合格</span>' : '<span class="tag bad">超限</span>';
+        diffTxt = (s.diff_pct >= 0 ? '+' : '') + s.diff_pct.toFixed(2);
+      }
+      html += '<tr>' +
+        '<td>' + esc(rr.item_name) + (rr.unit ? '<span class="muted"> ' + esc(rr.unit) + '</span>' : '') + '</td>' +
+        '<td>' + esc(rr.level || '—') + '</td>' +
+        '<td class="muted"><span title="' + esc(s.instrument || '') + '">' +
+          esc(instShort(s.instrument)) + '</span></td>' +
+        '<td class="num">' + (s.n || 0) + '</td>' +
+        '<td class="num">' + fmt(s.mean, 2) + '</td>' +
+        '<td class="num">' + fmt(s.cv, 2) + '</td>' +
+        '<td class="num">' + diffTxt + '</td>' +
+        '<td class="num">' + (allow == null ? '—' : '±' + allow.toFixed(2) + '%') + '</td>' +
+        '<td class="muted" style="font-size:11px" title="' + esc(rr.allow_src || '') + '">' +
+        esc(srcShort(rr.allow_src)) + '</td>' +
+        '<td>' + verdict + '</td></tr>';
+    });
+  });
+  tb.innerHTML = html;
+
+  // 比对图
+  chartBox.innerHTML = '<div class="muted" style="font-size:12px">正在生成比对图…</div>';
+  loadCmpChart();
+}
+
+async function loadCmpChart() {
+  const q = S.q;
+  const box = document.getElementById('cmpChartBox');
+  if (!q || !box || !hasFeat('inst_compare')) return;
+  const r = await call('history_chart', 'cmp', q.months, q.items, q.group, q.instruments || []);
+  if (!box.isConnected) return;
+  if (!r || !r.ok || !r.src) {
+    box.innerHTML = '';
+    return;
+  }
+  const img = document.createElement('img');
+  img.src = r.src;
+  img.alt = '仪器间比对';
+  img.style.width = '100%';
+  img.style.maxWidth = '760px';
+  img.style.display = 'block';
+  img.style.margin = '0 auto';
+  box.innerHTML = '';
+  box.appendChild(img);
+}
+
+/* ---------------------------------------------------------------- 试剂批间差 */
+S.lotGen = 0;
+
+function renderLot(r) {
+  const card = document.getElementById('lotCard');
+  if (!card || !hasFeat('lot_compare')) return;   // 基础版整块卡片已移除
+  const diff = r.lot_diff || {};
+  const rows = diff.rows || [];
+  const box = document.getElementById('lotBox');
+  const tb = document.querySelector('#lotTable tbody');
+  const chartBox = document.getElementById('lotChartBox');
+  if (!rows.length || !secOn('h_lot')) {
+    card.style.display = 'none';
+    box.innerHTML = '';
+    tb.innerHTML = '';
+    chartBox.innerHTML = '';
+    return;
+  }
+  card.style.display = '';
+  S.lot = diff;
+  const sm = diff.summary || {};
+  const nBad = rows.filter(x => x.ok === false).length;
+  document.getElementById('lotTip').textContent =
+    '所选区间共 ' + rows.length + ' 个「项目 × 水平 × 仪器」分组更换过试剂批号，' +
+    (nBad ? nBad + ' 组批间偏差超限。' : '全部在允许范围内。') +
+    '以每组首个批号为基准逐批比对均值，判定按 ① WS/T 403 允许偏倚 → ② 允许总误差的 1/4 → ③ 质控靶值 2SD 的顺序取标准。';
+
+  // 文字小结（可编辑，可插常用表述）
+  box.innerHTML = '';
+  const seg = document.createElement('div');
+  seg.className = 'sum-seg';
+  const ta = document.createElement('textarea');
+  ta.className = 'body-edit';
+  ta.dataset.lot = '1';
+  ta.value = (r.lot_text_edit && r.lot_text_edit.text) || sm.text || '';
+  ta.style.minHeight = '70px';
+  ta.addEventListener('input', () => sizeTa(ta));
+  seg.appendChild(ta);
+  const tools = document.createElement('div');
+  tools.className = 'tools';
+  const lb = document.createElement('span');
+  lb.className = 'muted';
+  lb.style.fontSize = '11.5px';
+  lb.textContent = '常用表述（点击插入）：';
+  tools.appendChild(lb);
+  const pick = document.createElement('div');
+  pick.className = 'pick';
+  pick.dataset.cat = 'h_lot';
+  pick.dataset.key = 'lot';
+  fillChips(pick, 'h_lot', 'lot', ta);
+  tools.appendChild(pick);
+  seg.appendChild(tools);
+  box.appendChild(seg);
+  sizeTa(ta);
+
+  // 明细表：逐批号一行，首段是基准
+  let html = '';
+  rows.forEach(rr => {
+    const allow = rr.allow_pct;
+    (rr.segs || []).forEach((s, k) => {
+      let verdict, devTxt;
+      if (s.diff_pct === 0) {
+        verdict = '<span class="tag info">基准</span>';
+        devTxt = '基准';
+      } else if (s.diff_pct == null || allow == null) {
+        verdict = '<span class="tag mute">待定</span>';
+        devTxt = '—';
+      } else {
+        verdict = s.ok ? '<span class="tag ok">合格</span>' : '<span class="tag bad">超限</span>';
+        devTxt = (s.diff_pct >= 0 ? '+' : '') + s.diff_pct.toFixed(2);
+      }
+      const range = s.start_d ? s.start_d.slice(5) + '~' + s.end_d.slice(5) : '-';
+      html += '<tr>' +
+        '<td>' + (k === 0 ? esc(rr.item_name) +
+          (rr.unit ? '<span class="muted"> ' + esc(rr.unit) + '</span>' : '') : '') + '</td>' +
+        '<td>' + (k === 0 ? esc(rr.level || '—') : '') + '</td>' +
+        '<td class="muted">' + (k === 0 ? '<span title="' + esc(rr.instrument || '') + '">' +
+          esc(instShort(rr.instrument)) + '</span>' : '') + '</td>' +
+        '<td class="muted">' + esc(s.lot || '—') + '</td>' +
+        '<td class="muted" style="font-size:11px">' + esc(range) + '</td>' +
+        '<td class="num">' + (s.n || 0) + '</td>' +
+        '<td class="num">' + fmt(s.mean, 2) + '</td>' +
+        '<td class="num">' + fmt(s.cv, 2) + '</td>' +
+        '<td class="num">' + devTxt + '</td>' +
+        '<td class="num" title="' + esc(rr.allow_src || '') + '">' +
+          (allow == null ? '—' : '±' + allow.toFixed(2) + '%') + '</td>' +
+        '<td>' + verdict + '</td></tr>';
+    });
+  });
+  tb.innerHTML = html || '<tr><td colspan="11" class="muted" style="padding:16px">无数据</td></tr>';
+
+  chartBox.innerHTML = '<div class="muted" style="font-size:12px">正在生成批间差图…</div>';
+  loadLotChart();
+}
+
+async function loadLotChart() {
+  const q = S.q;
+  const box = document.getElementById('lotChartBox');
+  const gen = ++S.lotGen;
+  if (!q || !box || !hasFeat('lot_compare')) return;
+  const r = await call('history_chart', 'lot', q.months, q.items, q.group, q.instruments || []);
+  if (gen !== S.lotGen || !box.isConnected) return;
+  if (!r || !r.ok || !r.src) {
+    box.innerHTML = '';
+    return;
+  }
+  const img = document.createElement('img');
+  img.src = r.src;
+  img.alt = '试剂批间差';
+  img.style.width = '100%';
+  img.style.maxWidth = '760px';
+  img.style.display = 'block';
+  img.style.margin = '0 auto';
+  box.innerHTML = '';
+  box.appendChild(img);
+}
+
+function renderSummaryCard(summary) {
+  const card = document.getElementById('summaryCard');
+  const box = document.getElementById('summaryBox');
+  if (!summary || !secOn('h_summary')) {
+    card.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  card.style.display = '';
+  box.innerHTML = '';
+  SUM_FIELDS.forEach(([key, cat, label]) => {
+    const seg = document.createElement('div');
+    seg.className = 'sum-seg';
+    const h = document.createElement('h3');
+    h.textContent = label;
+    seg.appendChild(h);
+
+    const ta = document.createElement('textarea');
+    ta.className = 'body-edit';
+    ta.value = summary[key] || '';
+    ta.dataset.key = key;
+    ta.dataset.touched = '';
+    ta.style.minHeight = '90px';
+    ta.addEventListener('focus', () => { ta.dataset.touched = '1'; });
+    ta.addEventListener('input', () => sizeTa(ta));
+    seg.appendChild(ta);
+
+    const tools = document.createElement('div');
+    tools.className = 'tools';
+    const lb = document.createElement('span');
+    lb.className = 'muted';
+    lb.style.fontSize = '11.5px';
+    lb.textContent = '常用表述（点击插入到光标处）：';
+    tools.appendChild(lb);
+    const pick = document.createElement('div');
+    pick.className = 'pick';
+    pick.dataset.key = key;
+    pick.dataset.cat = cat;
+    fillChips(pick, cat, key, ta);
+    tools.appendChild(pick);
+    seg.appendChild(tools);
+
+    box.appendChild(seg);
+  });
+}
+
+/* 常用表述 chips：点击插到光标处；「自建/管理」打开管理弹窗 */
+function fillChips(pick, cat, key, ta) {
+  pick.innerHTML = '';
+  const list = (PHRASES[cat] || []);
+  list.forEach(p => {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    c.textContent = p.text;
+    c.addEventListener('mousedown', e => e.preventDefault());
+    c.addEventListener('click', () => {
+      insertAtCaret(ta, c.textContent.trim());
+      sizeTa(ta);
+      if (p.id) call('use_phrase', p.id);
+    });
+    pick.appendChild(c);
+  });
+  const more = document.createElement('span');
+  more.className = 'chip ghost';
+  more.textContent = '＋ 自建 / 管理';
+  more.addEventListener('mousedown', e => e.preventDefault());
+  more.addEventListener('click', () => openManager(cat));
+  pick.appendChild(more);
+}
+
+/* 管理弹窗改动后，重填页面上所有总结段的 chips */
+function refreshAllChips() {
+  document.querySelectorAll('#summaryBox .pick[data-cat], #rejBox .pick[data-cat], '
+    + '#cmpTextBox .pick[data-cat], #lotBox .pick[data-cat]').forEach(pick => {
+    const cat = pick.dataset.cat;
+    const key = pick.dataset.key;
+    const seg = pick.closest('.sum-seg');
+    const ta = seg && seg.querySelector('textarea');
+    if (ta) fillChips(pick, cat, key, ta);
+  });
+}
+
+/* ---------------------------------------------------------------- 常用表述弹层 */
+let POP = null;
+let POP_DOC = null;
+
+function closePop() {
+  if (POP) { POP.remove(); POP = null; }
+  if (POP_DOC) { document.removeEventListener('click', POP_DOC); POP_DOC = null; }
+}
+
+async function openPhraseMenu(anchor, cat, onPick) {
+  closePop();
+  if (!anchor.isConnected) return;
+  const div = document.createElement('div');
+  div.className = 'p-pop';
+  div._anchor = anchor;
+  document.getElementById('popHost').appendChild(div);
+  POP = div;
+  placePop(div, anchor);
+  await fillPhraseMenu(div, cat, onPick, 0);
+  POP_DOC = e => {
+    if (!div.isConnected) return;
+    if (!div.contains(e.target) && !e.target.closest('.th-ph')) closePop();
+  };
+  setTimeout(() => { if (POP === div) document.addEventListener('click', POP_DOC); }, 0);
+}
+
+function placePop(div, anchor) {
+  const r = anchor.getBoundingClientRect();
+  const w = 380;
+  div.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 12)) + 'px';
+  const h = Math.min(360, div.offsetHeight || 300);
+  const below = r.bottom + 6;
+  div.style.top = (below + h > window.innerHeight - 8
+    ? Math.max(8, r.top - h - 6) : below) + 'px';
+}
+
+async function fillPhraseMenu(div, cat, onPick, newId) {
+  const res = await call('phrases', cat);
+  const items = (res && res.ok && res.items) || PHRASES[cat] || [];
+  PHRASES[cat] = items;
+  const ordered = newId ? items.slice().sort((a, b) => (b.id === newId) - (a.id === newId)) : items;
+  div.dataset.cat = cat;
+  div.innerHTML =
+    '<div class="pp-head"><b>' + esc(CAT_LABEL[cat] || cat) + '</b>' +
+    '<a data-act="manage">管理表述</a></div>' +
+    '<div class="pp-list">' + (ordered.map((p, i) =>
+      '<div class="pp-item' + (p.id === newId ? ' fresh' : '') + '" data-i="' + i + '">' +
+      esc(p.text) + (p.id === newId ? '<em>新增</em>' : '') + '</div>').join('')
+      || '<div class="muted" style="padding:10px 12px">这一类还没有表述，在下面直接添加一条</div>') +
+    '</div>' +
+    '<div class="pp-foot">' +
+    '<textarea rows="1" data-act="new" placeholder="新增一条' + esc(CAT_LABEL[cat] || '') + '表述…"></textarea>' +
+    '<button class="btn sm primary" data-act="add">添加</button></div>';
+
+  const ta = div.querySelector('[data-act="new"]');
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 72) + 'px'; };
+  ta.addEventListener('input', grow);
+
+  if (!div._bound) {
+    div._bound = '1';
+    div.addEventListener('click', async e => {
+      const cat2 = div.dataset.cat;
+      if (e.target.closest('[data-act="manage"]')) {
+        closePop(); openManager(cat2); return;
+      }
+      if (e.target.closest('[data-act="add"]')) {
+        const box2 = div.querySelector('[data-act="new"]');
+        const txt = (box2.value || '').trim();
+        if (!txt) { box2.focus(); return; }
+        const r = await call('phrase_save', 0, cat2, txt);
+        if (!r.ok) return toast(r.error || '添加失败', 'error');
+        PHRASES[cat2] = (r.items || PHRASES[cat2]);
+        refreshAllChips();
+        await fillPhraseMenu(div, cat2, onPick, r.id);
+        div.querySelector('[data-act="new"]').focus();
+        toast('已添加，点一下即可插入', 'ok');
+        return;
+      }
+      const it = e.target.closest('.pp-item');
+      if (!it) return;
+      const p = (PHRASES[cat2] || [])[Number(it.dataset.i)];
+      if (!p) return;
+      onPick(p.text);
+      if (p.id) call('use_phrase', p.id);
+      closePop();
+    });
+  }
+  requestAnimationFrame(() => {
+    if (div.isConnected && div._anchor) placePop(div, div._anchor);
+  });
+}
+
+/* ---------------------------------------------------------------- 表述管理 */
+let MG_CAT = 'h_overview';
+function openManager(cat) {
+  closePop();
+  if ((cat === 'h_cmp' && !hasFeat('inst_compare')) ||
+      (cat === 'h_lot' && !hasFeat('lot_compare'))) return;
+  MG_CAT = cat || 'h_overview';
+  document.getElementById('phMask').style.display = '';
+  renderManager();
+}
+
+function closeManager() {
+  const m = document.getElementById('phMask');
+  m.style.display = 'none';
+  m.innerHTML = '';
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const mask = document.getElementById('phMask');
+  if (mask && mask.style.display !== 'none') { closeManager(); return; }
+  closePop();
+});
+
+async function renderManager(flashId) {
+  const mask = document.getElementById('phMask');
+  const list = await call('phrases', MG_CAT);
+  const items = (list && list.items) || [];
+  PHRASES[MG_CAT] = items;
+  mask.innerHTML =
+    '<div class="modal wide">' +
+    '<div class="modal-hd"><div class="modal-t">常用表述管理</div>' +
+    '<button class="modal-x" data-x="0" title="关闭">×</button></div>' +
+    '<div class="ph-tabs">' + Object.keys(CAT_LABEL).map(k =>
+      '<button class="ph-tab' + (k === MG_CAT ? ' on' : '') + '" data-cat="' + k + '">' +
+      esc(CAT_LABEL[k]) + ' <i>' + ((PHRASES[k] || []).length || '') + '</i></button>').join('') + '</div>' +
+    '<div class="note" style="margin:2px 0 10px">表述保存在本机，历史回顾的质控总结里点常用表述即可插入；删除只影响以后的选择，已写进总结的文字不受影响。</div>' +
+    '<div class="ph-list">' + (items.map(p =>
+      '<div class="ph-item' + (p.id === flashId ? ' fresh' : '') + '" data-id="' + p.id + '">' +
+      '<textarea rows="1">' + esc(p.text) + '</textarea>' +
+      '<button class="btn sm" data-act="save">保存</button>' +
+      '<button class="btn sm ghost" data-act="del">删除</button>' +
+      '<span class="muted" style="font-size:11px;white-space:nowrap">用 ' + (p.use_count || 0) + ' 次</span>' +
+      '</div>').join('') || '<div class="muted" style="padding:10px">这一类还没有表述</div>') +
+    '</div>' +
+    '<div class="ph-add"><textarea id="phNew" rows="2" placeholder="新增一条' + esc(CAT_LABEL[MG_CAT]) + '表述…"></textarea>' +
+    '<button class="btn primary" id="phAdd">添加</button></div>' +
+    '<div class="modal-a"><button class="btn" data-act="close">关闭</button></div>' +
+    '</div>';
+
+  mask.querySelectorAll('[data-x], [data-act="close"]').forEach(b => { b.onclick = closeManager; });
+  mask.querySelectorAll('.ph-tab').forEach(b => {
+    b.onclick = () => { MG_CAT = b.dataset.cat; renderManager(); };
+  });
+  mask.querySelectorAll('.ph-item').forEach(row => {
+    const id = Number(row.dataset.id);
+    const ta = row.querySelector('textarea');
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight + 2, 120) + 'px';
+    ta.addEventListener('input', () => {
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(ta.scrollHeight + 2, 120) + 'px';
+    });
+    row.querySelector('[data-act="save"]').onclick = async () => {
+      const r = await call('phrase_save', id, MG_CAT, ta.value.trim());
+      if (!r.ok) return toast(r.error, 'error');
+      toast('已保存', 'ok');
+      PHRASES[MG_CAT] = r.items;
+      refreshAllChips();
+      renderManager(id);
+    };
+    row.querySelector('[data-act="del"]').onclick = async () => {
+      if (!await confirmBox('删除这条表述？', '删除')) return;
+      const r = await call('phrase_delete', id, MG_CAT);
+      if (r.ok) { PHRASES[MG_CAT] = r.items; refreshAllChips(); renderManager(); }
+    };
+  });
+  document.getElementById('phAdd').onclick = async () => {
+    const ta = document.getElementById('phNew');
+    const txt = (ta.value || '').trim();
+    if (!txt) return ta.focus();
+    const r = await call('phrase_save', 0, MG_CAT, txt);
+    if (!r.ok) return toast(r.error, 'error');
+    PHRASES[MG_CAT] = r.items;
+    refreshAllChips();
+    await renderManager(r.id);
+    toast('已添加', 'ok');
+  };
+  mask.onclick = e => { if (e.target === mask) closeManager(); };
+
+  if (flashId) {
+    const el = mask.querySelector('.ph-item[data-id="' + flashId + '"]');
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' });
+      const ta2 = el.querySelector('textarea');
+      if (ta2) { ta2.focus(); ta2.setSelectionRange(ta2.value.length, ta2.value.length); }
+      setTimeout(() => el.classList.remove('fresh'), 1600);
+    }
+  }
+}
+
+function sizeTa(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = (ta.scrollHeight + 6) + 'px';
+}
+
+function insertAtCaret(ta, text) {
+  text = (text || '').trim();
+  if (!text) return;
+  const v = ta.value;
+  let s = ta.dataset.touched ? ta.selectionStart : v.length;
+  let e = ta.dataset.touched ? ta.selectionEnd : v.length;
+  if (s == null || s < 0) s = v.length;
+  if (e == null || e < s) e = s;
+  const before = v.slice(0, s);
+  const after = v.slice(e);
+  const pad1 = before && !/[\s\n（(、，,。；;：:【\[「"”]$/.test(before) ? ' ' : '';
+  const pad2 = after && !/^[\s\n）)、，,。；;：:】\]」"“]/.test(after) ? ' ' : '';
+  ta.value = before + pad1 + text + pad2 + after;
+  const pos = (before + pad1 + text).length;
+  ta.focus();
+  ta.dataset.touched = '1';
+  try { ta.setSelectionRange(pos, pos); } catch (err) { /* 老内核忽略 */ }
+}
+
+function resetCharts() {
+  if (S.io) { S.io.disconnect(); S.io = null; }
+  S.queue = [];
+  S.gen++;
+}
+
+function renderCharts(r) {
+  resetCharts();
+  const box = document.getElementById('gal');
+  const plan = r.chart_plan || [];
+  S.plan = plan;
+  const nLJ = plan.filter(p => p.kind === 'lj').length;
+  const nTR = plan.length - nLJ;
+  const hint = document.getElementById('chartHint');
+  const tip = document.getElementById('chartTip');
+  const allBtn = document.getElementById('btnAllChart');
+  document.getElementById('chartCard').style.display = secOn('h_charts') ? '' : 'none';
+  if (!secOn('h_charts')) { box.innerHTML = ''; return; }
+
+  if (!plan.length) {
+    const none = !S.pickItems.size;
+    hint.textContent = '';
+    allBtn.style.display = 'none';
+    box.innerHTML = '';
+    tip.textContent = none
+      ? '在左侧「② 选择项目」里勾选项目，勾几个就出几张：每个项目一张多月合并质控图，跨 2 个月以上的再加一张月度趋势图，不设数量上限。'
+      : '所选项目数据量不足（每项至少 3 个质控点、趋势图需跨 2 个月），暂不生成图。';
+    return;
+  }
+
+  allBtn.style.display = '';
+  hint.textContent = '共 ' + plan.length + ' 张（质控图 ' + nLJ + ' · 趋势图 ' + nTR + '）';
+  tip.textContent = '图按需生成：滚动到哪张出哪张，不必等全部渲染完；也可点「全部生成」。';
+  // 按项目分块渲染：同一项目的低/中/高始终连在一起，块首加一条项目名分隔条
+  const cnt = {};
+  plan.forEach(p => { const k = p.group_code || p.item_code; cnt[k] = (cnt[k] || 0) + 1; });
+  let html = '';
+  let last = null;
+  plan.forEach(p => {
+    const gk = p.group_code || p.item_code;
+    if (gk !== last) {
+      last = gk;
+      html += '<div class="gal-group">' +
+        '<span class="gg-t">' + esc(p.group || p.item_code) + '</span>' +
+        '<span class="gg-c">' + esc(p.item_code) + '</span>' +
+        '<span class="gg-n">' + cnt[gk] + ' 张</span></div>';
+    }
+    html += '<div class="gal-item" data-key="' + esc(p.key) + '" data-title="' + esc(p.title) + '">' +
+      '<div class="cap top">' + esc(p.title) + '</div>' +
+      '<div class="ph">排队中…</div>' +
+      '</div>';
+  });
+  box.innerHTML = html;
+
+  S.io = new IntersectionObserver(list => {
+    list.forEach(en => {
+      if (!en.isIntersecting) return;
+      S.io.unobserve(en.target);
+      enqueue(en.target);
+    });
+  }, { rootMargin: '600px 0px' });
+  box.querySelectorAll('.gal-item').forEach(el => S.io.observe(el));
+}
+
+function enqueue(el) {
+  if (!el || el.dataset.state) return;
+  if (el.dataset.q) return;              // 已在队列里
+  el.dataset.q = '1';
+  S.queue.push(el);
+  pump();
+}
+
+function pump() {
+  while (S.running < 2 && S.queue.length) {
+    const el = S.queue.shift();
+    if (!el.isConnected || el.dataset.state) continue;
+    el.dataset.state = 'loading';
+    S.running++;
+    loadChart(el).catch(() => {}).finally(() => { S.running--; pump(); });
+  }
+}
+
+async function loadChart(el) {
+  const gen = S.gen;
+  const ph = el.querySelector('.ph');
+  if (ph) ph.textContent = '生成中…';
+  const q = S.q;
+  if (!q) return;
+  const r = await call('history_chart', el.dataset.key, q.months, q.items, q.group,
+    q.instruments || []);
+  if (gen !== S.gen) return;             // 选择已变，这张图作废
+  if (!r || !r.ok || !r.src) {
+    if (ph) { ph.textContent = (r && r.error) || '出图失败'; ph.className = 'ph err'; }
+    el.dataset.state = 'fail';
+    return;
+  }
+  const img = document.createElement('img');
+  img.src = r.src;
+  img.alt = el.dataset.title || '';
+  if (ph) ph.replaceWith(img); else el.appendChild(img);
+  el.dataset.state = 'done';
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>数据集 · 检验科室内质控月报</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="wrap">
+  <div class="splash">正在加载…</div>
+  <div id="boot" style="display:none">
+    <h1 id="dsName">数据集</h1>
+    <p class="lead" id="dsMeta"></p>
+    <div id="demoWarn"></div>
+
+    <!-- 概况与月份压成顶部一条，把宽度全留给下面的靶值表 -->
+    <div class="card tight ds-head">
+      <div class="ds-sum">
+        <h3>数据概况</h3>
+        <div id="sumBox"></div>
+      </div>
+      <div class="ds-mon">
+        <h3>质控月份</h3>
+        <div id="monthBox"></div>
+      </div>
+      <div class="ds-act">
+        <button class="btn primary" id="btnNew">生成质控月报</button>
+        <span class="muted" style="font-size:11.5px">按当前数据集出月报</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>靶值与 SD</h2>
+          <p class="muted" style="margin-top:-6px">
+            <span class="tag info">lab</span> 实验室累积值　
+            <span class="tag warn">month</span> 按本月数据推算的暂定值（报告会注明）　
+            <span class="tag mute">manual</span> 手工修改　
+            <span class="tag info">lot</span> 取自批号登记
+          </p>
+          <div class="tgt-bar">
+            <label>专业组</label>
+            <select id="tgtGroup" style="width:auto;min-width:96px">
+              <option value="">全部</option>
+            </select>
+            <label>仪器</label>
+            <select id="tgtInst" style="width:auto;min-width:130px">
+              <option value="">全部</option>
+            </select>
+            <label>时间段</label>
+            <select id="tgtMonth" style="width:auto;min-width:110px">
+              <option value="">全部</option>
+            </select>
+            <label>批号</label>
+            <select id="tgtLot" style="width:auto;min-width:120px">
+              <option value="">全部</option>
+            </select>
+            <label class="chk"><input type="checkbox" id="tgtCustomOnly"> 只看自建</label>
+            <button class="btn sm" id="btnSpecAll" title="按规范目标 CV 重算当前筛选出的行的 SD">按规范重算 SD</button>
+            <button class="btn sm primary" id="btnSaveAll" title="保存当前筛选出的所有行">全部保存</button>
+            <span class="muted" id="tgtCount" style="margin-left:auto"></span>
+          </div>
+          <div class="tgt-scope" id="scopeBar">
+            <b>靶值口径</b>
+            <label class="chk"><input type="radio" name="tgtScope" value="instrument" checked>
+              各仪器分别设置</label>
+            <label class="chk"><input type="radio" name="tgtScope" value="shared">
+              所有仪器共用一套</label>
+            <span class="muted" id="scopeHint" style="font-size:11.5px"></span>
+          </div>
+          <div class="tbl-wrap" style="max-height:600px;overflow:auto">
+            <table id="tgtTable">
+              <colgroup>
+                <col style="width:auto">
+                <col style="width:104px">
+                <col style="width:112px">
+                <col style="width:124px">
+                <col style="width:198px">
+                <col style="width:74px">
+                <col style="width:96px">
+              </colgroup>
+              <thead><tr><th>项目</th>
+                <th title="水平 · 仪器">水平·仪器</th>
+                <th title="质控品批号与效期，可直接改；下方是该批号在本数据集里实际用到的日期区间">质控批号·效期</th>
+                <th title="试剂批号：点开可勾选一个或多个批号；选多个时按各批号的启用/停用日期分段">试剂批号</th>
+                <th class="num" style="text-align:right" title="靶值 / 设定 SD / CV%，三者联动">靶值 · SD · CV%</th>
+                <th title="与规范不一致时标「自建」">依据</th>
+                <th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="muted" style="margin-bottom:0">
+            目标 CV 的默认依据在<b>「设置 → 默认 CV 依据」</b>里选：
+            <b>WS/T 403—2024</b> / <b>2026 EQA 计划</b> / <b>自建</b>；选中的标准先查，
+            没收录自动回落到另一份，两份都没有按 6.67% 兜底。
+            <span id="cvBasisTip" class="muted"></span><br>
+            填了靶值后 SD 按目标 CV 自动给出，也可以直接改 SD 或 CV%，三者联动。
+            <b>与规范不一致时「依据」会显示「自建」</b>，点行尾【规范】可以随时改回标准值。<br>
+            换批当月会同时列出新旧两个批号，各占一行、各带日期区间，分别设靶值即可；
+            用上面的「时间段」可以只看某个月生效的批号。<br>
+            质控批号、效期、试剂批号都能在这一栏直接改：改完点【存】或失焦即生效，并同步到下面的
+            「质控品批号」「试剂批号」两栏。同一项目当月用过多个试剂批号时，这一格会把批号与各自的
+            日期区间一并列出（靶值/SD 仍是整段一套，不随批次变）<span data-pro-only>，生成月报时自动附批间差分析。</span><span data-basic-text="，便于按批号追溯。"></span>
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>质控品批号</h2>
+      <p class="muted" style="margin-top:-6px">
+        一瓶质控品（同仪器、同水平、同批号）<b>只登记一次</b>：启用/停用日期、有效期、厂家填在这里，
+        各项目的靶值与 SD 在下面「项目明细」里逐项录。改一次日期，全批项目一起生效。<br>
+        导入数据带批号的会自动建档；换批时新增一个批号即可，旧批号填上停用日期。
+      </p>
+      <div class="tbl-wrap" style="max-height:280px;overflow:auto">
+        <table id="qcLotTable">
+          <thead><tr><th>批号</th><th>质控品 / 厂家</th><th>水平</th><th>仪器</th>
+            <th>启用 ~ 停用</th><th>效期</th><th class="num">项目</th><th>来源</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div id="qcItemBox" style="display:none;margin-top:16px">
+        <h3 style="margin:14px 0 8px">项目明细 · <span id="qcItemTitle" class="muted"></span></h3>
+        <div class="tbl-wrap" style="max-height:300px;overflow:auto">
+          <table id="qcItemTable">
+            <thead><tr><th>项目</th><th class="num" style="text-align:right">靶值</th>
+              <th class="num" style="text-align:right">SD</th><th class="num" style="text-align:right">CV%</th>
+              <th>依据</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="addrow">
+          <input type="text" id="qiCode" class="has-combo" placeholder="项目代码" autocomplete="off" style="flex:0 0 130px">
+          <input type="text" id="qiName" class="has-combo" placeholder="项目名称" autocomplete="off" style="flex:1 1 180px">
+          <input type="number" step="any" id="qiMean" placeholder="靶值" style="flex:0 0 100px">
+          <input type="number" step="any" id="qiSd" placeholder="SD" style="flex:0 0 150px">
+          <button class="btn sm primary" id="btnQiAdd">加到明细</button>
+          <span class="muted" id="qiHint"></span>
+        </div>
+      </div>
+
+      <h3 style="margin-top:18px">新增 / 修改质控品批号</h3>
+      <div class="mapgrid" style="grid-template-columns:repeat(4,1fr)">
+        <div class="field" style="margin:0">
+          <label>批号 <span style="color:#A32D2D">*</span></label>
+          <input type="text" id="qlLot" placeholder="如 20260601">
+        </div>
+        <div class="field" style="margin:0">
+          <label>水平</label>
+          <select id="qlLevel">
+            <option value="">—</option><option>低</option><option>中</option><option>高</option>
+          </select>
+        </div>
+        <div class="field" style="margin:0">
+          <label>仪器</label>
+          <input type="text" id="qlInst" class="has-combo" placeholder="如 AU5831-1" autocomplete="off">
+        </div>
+        <div class="field" style="margin:0">
+          <label>质控品名称</label>
+          <input type="text" id="qlName" placeholder="如 伯乐 生化质控品">
+        </div>
+        <div class="field" style="margin:0">
+          <label>启用日期</label>
+          <input type="date" id="qlStart">
+        </div>
+        <div class="field" style="margin:0">
+          <label>停用日期（空=在用）</label>
+          <input type="date" id="qlEnd">
+        </div>
+        <div class="field" style="margin:0">
+          <label>效期</label>
+          <input type="date" id="qlExpire">
+        </div>
+        <div class="field" style="margin:0">
+          <label>厂家 / 品牌</label>
+          <input type="text" id="qlVendor" placeholder="如 伯乐">
+        </div>
+        <div class="field" style="margin:0;grid-column:span 3">
+          <label>备注</label>
+          <input type="text" id="qlNote" placeholder="可选">
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
+        <button class="btn primary" id="btnQcLotSave">保存批号</button>
+        <span class="muted" id="qlHint">同仪器、同水平、同批号视为同一条，重复保存会覆盖。</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>试剂批号</h2>
+      <p class="muted" style="margin-top:-6px">
+        试剂批号按「项目 + 批号」登记，同一项目可以登记<b>多个批号</b>，各带启用/停用日期——
+        一个月内换过两批试剂时，两行分别填<span data-pro-only>，再做批间差就有依据</span><span data-basic-text="，便于按批号追溯"></span>。不需要填靶值和 SD。<br>
+        在「靶值与 SD」栏的试剂批号格里也能直接填；反过来，这里登记了批号和日期，
+        落在该区间内、原本没有批号的结果会<b>自动补上批号</b>。
+      </p>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+        <input type="text" id="rgSearch" placeholder="按批号 / 项目筛选" style="width:220px">
+        <span class="muted" id="rgCount"></span>
+        <span class="note" id="rgNotice" style="display:none;margin:0;font-size:12px;padding:6px 10px"></span>
+      </div>
+      <div class="tbl-wrap" style="max-height:280px;overflow:auto">
+        <table id="rgLotTable">
+          <thead><tr><th>批号</th><th>项目</th><th>仪器</th><th>启用 ~ 停用</th>
+            <th>效期</th><th>厂家</th><th>来源</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <h3 style="margin-top:18px">新增 / 修改试剂批号</h3>
+      <div class="mapgrid" style="grid-template-columns:repeat(4,1fr)">
+        <div class="field" style="margin:0">
+          <label>批号 <span style="color:#A32D2D">*</span></label>
+          <input type="text" id="rlLot" placeholder="如 R260801">
+        </div>
+        <div class="field" style="margin:0">
+          <label>项目代码</label>
+          <input type="text" id="rlCode" class="has-combo" placeholder="如 CREA" autocomplete="off">
+        </div>
+        <div class="field" style="margin:0">
+          <label>项目名称</label>
+          <input type="text" id="rlName" class="has-combo" placeholder="如 肌酐" autocomplete="off">
+        </div>
+        <div class="field" style="margin:0">
+          <label>仪器</label>
+          <input type="text" id="rlInst" class="has-combo" placeholder="如 AU5831-1" autocomplete="off">
+        </div>
+        <div class="field" style="margin:0">
+          <label>启用日期</label>
+          <input type="date" id="rlStart">
+        </div>
+        <div class="field" style="margin:0">
+          <label>停用日期（空=在用）</label>
+          <input type="date" id="rlEnd">
+        </div>
+        <div class="field" style="margin:0">
+          <label>效期</label>
+          <input type="date" id="rlExpire">
+        </div>
+        <div class="field" style="margin:0">
+          <label>厂家 / 品牌</label>
+          <input type="text" id="rlVendor" placeholder="如 贝克曼">
+        </div>
+        <div class="field" style="margin:0;grid-column:span 3">
+          <label>备注</label>
+          <input type="text" id="rlNote" placeholder="可选">
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
+        <button class="btn primary" id="btnRgLotSave">保存批号</button>
+        <span class="muted" id="rlHint">同仪器、同项目、同批号视为同一条，重复保存会覆盖。</span>
+      </div>
+    </div>
+
+    <div class="card tight">
+      <h3>导入记录</h3>
+      <div class="tbl-wrap" style="max-height:240px;overflow:auto">
+        <table id="logTable">
+          <thead><tr><th>时间</th><th>来源文件</th><th class="num">记录数</th>
+            <th>月份</th><th>质控批号</th><th>试剂批号</th><th>说明</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let DSID = 0;
+let CATALOG = [];   // 项目字典 [{code,name,unit,n,last_d,src}]
+let INSTS = [];     // 本数据集的仪器清单 [{name,n,items,group}]
+let DS_GROUPS = []; // 本数据集的专业组清单 [{name,items,n}]
+let SCOPE = "instrument";   // 靶值口径：instrument=各仪器各一套；shared=共用一套
+
+bootPage('dataset', async () => {
+  DSID = Number(q('ds')) || 0;
+  if (!DSID) { toast('缺少数据集参数', 'error'); return go('index.html'); }
+  await load();
+});
+
+async function load() {
+  const r = await call('dataset', DSID);
+  if (!r.ok) { toast(r.error || '数据集不存在', 'error'); return setTimeout(() => go('index.html'), 1200); }
+  const ds = r.ds;
+  document.getElementById('boot').style.display = '';
+  document.title = ds.name + ' · 检验科室内质控月报';
+  document.getElementById('dsName').textContent = ds.name;
+  const tip = document.getElementById('cvBasisTip');
+  if (tip) tip.textContent = r.cv_note ? '当前生效：' + r.cv_note : '';
+
+  const meta = '来源 ' + (ds.source || '手动导入') + '　·　' +
+    (ds.period_start || '') + ' ~ ' + (ds.period_end || '') + '　·　共 ' +
+    (r.targets || []).length + ' 个质控分组' +
+    (ds.note ? '<br><span class="muted">' + esc(ds.note) + '</span>' : '');
+  document.getElementById('dsMeta').innerHTML = meta;
+
+  if (ds.source === 'demo') {
+    document.getElementById('demoWarn').innerHTML =
+      '<div class="note" style="border-color:#EF9F27;color:var(--amber);margin-bottom:16px">' +
+      '这是演示数据集，非真实质控结果，仅供验证报告结构与统计链路。</div>';
+  }
+
+  const sum = document.getElementById('sumBox');
+  sum.innerHTML = (r.summary || []).map(s =>
+    '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">' +
+    '<span>' + esc(s.group) + '</span><span class="muted">' + s.items + ' 项 / ' + s.n + ' 点</span></div>'
+  ).join('') || '<div class="muted">无分组信息</div>';
+
+  // 月份改成横向排列的标签，顶部信息条才装得下（竖排 12 个月会把这一条撑得很高）
+  document.getElementById('monthBox').innerHTML = (r.months || []).map(m =>
+    '<span class="tag info">' + esc(m) + '</span>'
+  ).join('') || '<div class="muted">—</div>';
+
+  document.getElementById('btnNew').onclick = () => go('report_new.html', {ds: DSID});
+  CATALOG = r.catalog || [];
+  INSTS = r.ds_instruments || r.instruments || [];
+  DS_GROUPS = r.ds_groups || [];
+  LAST_LOTS = r.lots || { qc: [], reagent: [] };
+  SCOPE = r.target_scope || "instrument";
+  fillDimFilters();
+  bindScope();
+  renderTargets(r.targets || []);
+  renderQcLots(r.qc_lots || []);
+  renderReagentLots(r.reagent_lots || []);
+  renderLogs(r.imports || []);
+  bindLotForms();
+}
+
+/* 专业组 / 仪器下拉：多台仪器混在一个数据集里时，先按维度收窄再看靶值 */
+function fillDimFilters() {
+  const gSel = document.getElementById("tgtGroup");
+  const iSel = document.getElementById("tgtInst");
+  const keepG = gSel.value, keepI = iSel.value;
+  gSel.innerHTML = '<option value="">全部专业组</option>' + DS_GROUPS.map(g =>
+    '<option value="' + esc(g.name) + '">' + esc(g.name) + "（" + g.items + " 项）</option>").join("");
+  iSel.innerHTML = '<option value="">全部仪器</option>' + INSTS.map(x =>
+    '<option value="' + esc(x.name) + '">' + esc(x.name) +
+    (x.group ? "｜" + esc(x.group) : "") + "（" + x.items + " 项）</option>").join("");
+  gSel.value = DS_GROUPS.some(g => g.name === keepG) ? keepG : "";
+  iSel.value = INSTS.some(x => x.name === keepI) ? keepI : "";
+  TF.group = gSel.value; TF.inst = iSel.value;
+}
+
+/* 靶值口径：各仪器各设一套 / 所有仪器共用一套。
+   切到「共用」只是把同组多行合并成一行显示，数值落库时整组回写。 */
+function bindScope() {
+  const bar = document.getElementById("scopeBar");
+  const radios = [...bar.querySelectorAll("input[name=tgtScope]")];
+  radios.forEach(r => {
+    r.checked = (r.value === SCOPE);
+    r.onchange = async () => {
+      if (!r.checked) return;
+      const nv = r.value;
+      const res = await call("set_target_scope", DSID, nv);
+      if (!res.ok) return fail(res, "切换失败");
+      SCOPE = res.target_scope;
+      hintScope();
+      paintTargets();
+      toast(nv === "shared"
+        ? "已切换为「所有仪器共用一套靶值」：同项目同水平的多台仪器合并成一行，保存会写到每一台"
+        : "已切换为「各仪器分别设置」：每台仪器一行，各自维护靶值与 SD", "ok");
+    };
+  });
+  hintScope();
+}
+
+function hintScope() {
+  const el = document.getElementById("scopeHint");
+  if (!el) return;
+  const nInst = INSTS.length;
+  if (nInst < 2) {
+    el.textContent = "这个数据集只有 " + (nInst ? "1 台仪器" : "1 台仪器（或未标注）") +
+      "，两种口径效果相同；多台仪器导进来后这里才有区别。";
+    return;
+  }
+  el.textContent = SCOPE === "shared"
+    ? "当前：" + nInst + " 台仪器的同项目同水平共用一套靶值/SD，改一次全部同步。"
+    : "当前：" + nInst + " 台仪器各自一套靶值/SD，可分别按本机实测调整。";
+}
+
+// 统计量可能带浮点尾数（0.36119999999999997），直接进 input 会被截断成一串乱码样的数字
+function numStr(v, n) {
+  if (v == null || v === '') return '';
+  const x = Number(v);
+  if (!isFinite(x)) return String(v);
+  return String(Number(x.toPrecision(n || 6)));
+}
+
+// ---------------------------------------------------------------- 靶值表
+let TARGETS = [];                       // 当前数据集的靶值行（带规范与批号区间）
+let TF = { month: "", lot: "", group: "", inst: "", custom: false };   // 时间段 / 批号 / 专业组 / 仪器 / 只看自建
+
+function round2(v) { return Math.round(Number(v) * 100) / 100; }
+
+// 批号在数据集里覆盖的月份列表，用来做"时间段"筛选
+function monthsBetween(a, b) {
+  if (!a || !b) return [];
+  const out = [];
+  let d = new Date(a + "T00:00:00");
+  const end = new Date(b + "T00:00:00");
+  while (d <= end && out.length < 48) {
+    out.push(d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"));
+    d = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+  }
+  return out;
+}
+
+function tgtVisible(t) {
+  if (TF.group) {
+    // 靶值行没有专业组字段，用项目代码反查数据集里的分组
+    const g = ITEM_GROUP[t.item_code] || "";
+    if (g !== TF.group) return false;
+  }
+  if (TF.inst && (t.instrument || "") !== TF.inst) return false;
+  if (TF.month) {
+    const ms = monthsBetween(t.lot_start, t.lot_end);
+    if (ms.length && ms.indexOf(TF.month) < 0) return false;
+  }
+  if (TF.lot && (t.lot || "") !== TF.lot) return false;
+  if (TF.custom && !t.is_custom) return false;
+  return true;
+}
+
+/* 共用口径下把「同项目 × 同水平 × 同质控批号」的多台仪器合成一行。
+   合并只是显示层的事：ids 记着各仪器的 qc_target.id，保存时逐个写。 */
+function mergeRows(list) {
+  if (SCOPE !== "shared") {
+    return list.map(t => ({ ...t, ids: [t.id], insts: [t.instrument], n_inst: 1 }));
+  }
+  const out = [];
+  const idx = new Map();
+  list.forEach(t => {
+    const k = [t.item_code, t.level || "", t.lot || ""].join("\u0001");
+    const hit = idx.get(k);
+    if (!hit) {
+      const row = { ...t, ids: [t.id], insts: [t.instrument || ""], n_inst: 1 };
+      idx.set(k, row);
+      out.push(row);
+      return;
+    }
+    hit.ids.push(t.id);
+    hit.insts.push(t.instrument || "");
+    hit.n_inst += 1;
+    // 各仪器的值不一致时留个清单，行内用淡字提示「不一致」
+    hit.diff = hit.diff || [];
+    if (Number(t.mean || 0) !== Number(hit.mean || 0)) {
+      hit.diff.push((t.instrument || "—") + " " + numStr(t.mean));
+    }
+    if (!hit.rg_used || !(hit.rg_used || []).length) hit.rg_used = t.rg_used || hit.rg_used;
+  });
+  out.forEach(r => { if (r.diff && !r.diff.length) delete r.diff; });
+  return out;
+}
+
+function renderTargets(list) {
+  TARGETS = list || [];
+  // 项目代码 → 专业组：靶值行没有分组字段，靠数据集的分组清单反查
+  ITEM_GROUP = {};
+  DS_GROUPS.forEach(g => (g.codes || []).forEach(c => { ITEM_GROUP[c] = g.name; }));
+  fillTgtFilters();
+  paintTargets();
+}
+let ITEM_GROUP = {};
+
+function fillTgtFilters() {
+  const mSel = document.getElementById("tgtMonth");
+  const lSel = document.getElementById("tgtLot");
+  const months = [];
+  const lots = [];
+  TARGETS.forEach(t => {
+    monthsBetween(t.lot_start, t.lot_end).forEach(m => { if (months.indexOf(m) < 0) months.push(m); });
+    const l = t.lot || "";
+    if (lots.indexOf(l) < 0) lots.push(l);
+  });
+  months.sort().reverse();
+  const keepM = mSel.value, keepL = lSel.value;
+  mSel.innerHTML = '<option value="">全部</option>' +
+    months.map(m => '<option value="' + m + '">' + m + '</option>').join("");
+  lSel.innerHTML = '<option value="">全部</option>' +
+    lots.sort().map(l => '<option value="' + esc(l) + '">' + (l ? esc(l) : "未标注") + '</option>').join("");
+  mSel.value = months.indexOf(keepM) >= 0 ? keepM : "";
+  lSel.value = lots.indexOf(keepL) >= 0 ? keepL : "";
+  TF.month = mSel.value; TF.lot = lSel.value;
+}
+
+function paintTargets() {
+  const tb = document.querySelector("#tgtTable tbody");
+  const rows = mergeRows(TARGETS.filter(tgtVisible));
+  document.getElementById("tgtCount").textContent =
+    rows.length === TARGETS.length ? "共 " + TARGETS.length + " 行"
+      : rows.length + " / " + TARGETS.length + " 行" +
+        (SCOPE === "shared" ? "（共用口径已合并同项目多仪器）" : "");
+  tb.innerHTML = "";
+  if (!rows.length) {
+    tb.innerHTML = '<tr><td colspan="7" class="muted" style="padding:16px">' +
+      (TARGETS.length ? "当前筛选条件下没有靶值行" : "没有靶值记录") + "</td></tr>";
+    return;
+  }
+  rows.forEach(t => tb.appendChild(targetRow(t)));
+}
+
+// 依据标签：手工改过且与规范不一致才标「自建」；否则标标准名。
+// touched 表示这一行这次被改过（或本来就是 manual 的），用来区分"导入的历史值"和"自己定的值"。
+// kind=custom 的自建项目永远显示「自建」——登记它的意义就是「本标准不适用」。
+function paintSpec(el, spec, curCv, touched) {
+  const cv = curCv == null || curCv === "" ? null : Number(curCv);
+  if (spec.kind === "custom") {
+    el.className = "tag custom";
+    el.textContent = "自建" + (cv ? " " + round2(cv) + "%" : "");
+    el.title = "本院自建项目（标准未收录）。靶值/SD 由实验室自定，判定与报告按你设的 SD 走。";
+    return true;
+  }
+  const mismatch = cv != null &&
+    (!spec.cv || Math.abs(cv - spec.cv) > Math.max(0.1, Math.abs(spec.cv) * 0.02));
+  const custom = !!touched && mismatch;
+  if (custom) {
+    el.className = "tag custom";
+    el.textContent = "自建" + (cv ? " " + round2(cv) + "%" : "");
+    el.title = spec.cv
+      ? "规范允许 " + round2(spec.cv) + "%（" + (spec.src || "") + "，" + (spec.note || "") +
+        "）。当前设定与规范不一致，判定与报告按你设的 SD 折算值走。"
+      : "两份标准都未收录该项目，按自建值判定。";
+  } else {
+    const label = (spec.src || "").indexOf("WS/T") === 0 ? "WS/T"
+      : ((spec.src || "").indexOf("EQA") >= 0 ? "EQA" : "默认");
+    const cls = (spec.src || "").indexOf("WS/T") === 0 ? "info"
+      : ((spec.src || "").indexOf("EQA") >= 0 ? "warn" : "mute");
+    el.className = "tag " + cls;
+    el.textContent = spec.cv ? label + " " + round2(spec.cv) + "%" : "默认";
+    el.title = (spec.note || "") +
+      (spec.name ? "（对应标准条目：" + spec.name + "）" : "");
+  }
+  return custom;
+}
+
+// 试剂批号：一个下拉框，可勾多个批号（V0.38）。
+// 单批号＝整段就用它；多批号＝按各批号登记的启用/停用日期把结果分段归位，
+// 靶值/SD 仍是整段一套。所有可选批号都来自 t.rg_lots（含只有数据没有登记的）。
+function rgCell(t, tr) {
+  const lots = t.rg_lots || [];
+  // 数据集跨多个月时，一个靶值行会累计好几种批号；选了「时间段」就只看那个月用过的。
+  let used = t.rg_used || [];
+  if (TF.month && used.length > 1) {
+    const inMonth = used.filter(x => {
+      const a = (x.start_d || "").slice(0, 7), b = (x.end_d || "").slice(0, 7) || "9999-12";
+      return a <= TF.month && TF.month <= b;
+    });
+    if (inMonth.length) used = inMonth;
+  }
+  const cur = used.length ? used.map(x => x.lot) : (t.reagent_lot ? [t.reagent_lot] : []);
+  const label = cur.length ? cur.join(" / ") : "未登记";
+  const span = used.length > 1
+    ? used.map(x => esc((x.start_d || "?").slice(5)) + "~" + esc((x.end_d || "").slice(5)) +
+        " · " + (x.n || 0) + "点").join("<br>")
+    : (used.length === 1
+        ? esc((used[0].start_d || "?").slice(5)) + "~" + esc((used[0].end_d || "").slice(5)) +
+          " · " + (used[0].n || 0) + "点"
+        : "");
+  return {
+    html:
+      '<button type="button" class="rg-btn' + (cur.length > 1 ? ' multi' : '') + '" data-f="rgbtn" ' +
+      'data-lots="' + esc(JSON.stringify(cur)) + '" title="点开选择试剂批号，可多选">' +
+      '<span class="rg-t">' + esc(label) + '</span><i>▾</i></button>' +
+      '<div class="muted" data-f="rgspan" style="font-size:10.5px;line-height:1.25">' + span + '</div>',
+    lots,
+    cur,
+    multi: cur.length > 1,
+  };
+}
+
+// 批号多选弹层：勾选已登记批号（带日期区间），也可当场新增一个。
+function openLotPicker(btn, t, ids) {
+  document.querySelectorAll('.lot-pop').forEach(x => x.remove());
+  const pop = document.createElement('div');
+  pop.className = 'lot-pop';
+  let chosen = new Set((() => {
+    try { return JSON.parse(btn.dataset.lots || '[]'); } catch (e) { return []; }
+  })());
+  const lots = (t.rg_lots || []).slice();
+  const extra = [...chosen].filter(x => !lots.some(l => l.lot === x));
+  const rowsHtml = lots.concat(extra.map(x => ({ lot: x, start_d: "", end_d: "", id: 0 })))
+    .map(x => {
+      const rg = (x.start_d || x.end_d)
+        ? esc((x.start_d || "?") + " ~ " + (x.end_d || "在用"))
+        : '<span class="muted">未登记日期</span>';
+      return '<label class="lp-row"><input type="checkbox" value="' + esc(x.lot) + '"' +
+        (chosen.has(x.lot) ? ' checked' : '') + '>' +
+        '<span class="lp-lot">' + esc(x.lot) + '</span>' +
+        '<span class="lp-rg">' + rg + (x.id ? '' : ' <span class="muted">· 仅数据</span>') + '</span></label>';
+    }).join('');
+  pop.innerHTML =
+    '<div class="lp-hd"><b>试剂批号</b><span class="muted">' + esc(t.item_name || t.item_code) +
+    (t.level ? ' · ' + esc(t.level) : '') + '</span></div>' +
+    '<div class="lp-list">' + (rowsHtml ||
+      '<div class="muted" style="padding:10px 8px">这一项目还没有登记过试剂批号，在下面直接填一个</div>') + '</div>' +
+    '<div class="lp-add"><input type="text" placeholder="新批号，如 R261101"><button class="btn sm" data-act="add">添加</button></div>' +
+    '<div class="lp-ft"><span class="muted" style="font-size:11px">选多个时按各批号的启用/停用日期分段</span>' +
+    '<span style="flex:1"></span><button class="btn sm ghost" data-act="cancel">取消</button>' +
+    '<button class="btn sm primary" data-act="ok">确定</button></div>';
+  document.body.appendChild(pop);
+
+  const r = btn.getBoundingClientRect();
+  const w = 340;
+  pop.style.left = Math.max(8, Math.min(r.left - 120, window.innerWidth - w - 10)) + 'px';
+  pop.style.top = (r.bottom + 6 + 260 > window.innerHeight
+    ? Math.max(8, r.top - 268) : r.bottom + 6) + 'px';
+
+  pop.querySelector('[data-act=add]').onclick = () => {
+    const inp = pop.querySelector('.lp-add input');
+    const v = (inp.value || '').trim();
+    if (!v) return inp.focus();
+    if (!lots.some(l => l.lot === v)) {
+      lots.push({ lot: v, start_d: "", end_d: "", id: 0 });
+      chosen.add(v);
+      openLotPickerAgain();
+    }
+    inp.value = '';
+  };
+  function openLotPickerAgain() {
+    // 重新渲染列表（保持已勾选），弹层位置不变
+    const left = pop.style.left, top = pop.style.top;
+    pop.remove();
+    openLotPicker(btn, t, ids);
+    const np = document.querySelector('.lot-pop');
+    if (np) { np.style.left = left; np.style.top = top; }
+  }
+  pop.querySelector('[data-act=cancel]').onclick = () => pop.remove();
+  pop.querySelector('[data-act=ok]').onclick = async () => {
+    const sel = [...pop.querySelectorAll('.lp-list input:checked')].map(x => x.value);
+    pop.remove();
+    await applyLots(t, ids, sel, btn);
+  };
+}
+
+async function applyLots(t, ids, lots, btn) {
+  if (btn) busy(btn, true, '…');
+  let mode = '', per = null, unmatched = 0, noRange = [];
+  for (const one of ids) {
+    const r = await call('set_target_lots', Number(one), lots);
+    if (!r.ok) { if (btn) busy(btn, false); return fail(r, '批号保存失败'); }
+    mode = r.mode;
+    per = r.per_lot || per;
+    unmatched += r.unmatched || 0;
+    noRange = r.no_range || noRange;
+  }
+  if (btn) busy(btn, false);
+  if (!lots.length) {
+    toast('已清空该段的试剂批号', 'ok');
+  } else if (mode === 'single') {
+    toast('试剂批号已更新为 ' + lots[0] + (ids.length > 1 ? '（' + ids.length + ' 台仪器同步）' : ''), 'ok');
+  } else {
+    const detail = per ? Object.keys(per).filter(k => per[k] > 0)
+      .map(k => k + ' ' + per[k] + ' 点').join(' / ') : '';
+    toast('已按日期分段：' + (detail || '见下方区间') +
+      (unmatched ? '，' + unmatched + ' 点未落入任何批号区间（保持原样）' : '') +
+      (noRange.length ? '；' + noRange.join('、') + ' 未登记日期，无法分段' : ''),
+      unmatched || noRange.length ? 'error' : 'ok');
+  }
+  reload();
+}
+
+function targetRow(t) {
+  const spec = {
+    cv: t.spec_cv, src: t.spec_src || "", note: t.spec_note || "", name: t.spec_name || "",
+    kind: t.spec_kind || "",
+  };
+  const hasSd = t.sd != null && Number(t.sd) > 0;
+  // 与规范不一致 = 自己定过（或导入的历史累积值），改靶值时保持这个比例；
+  // 一致或从没设过，改靶值就按规范重算 SD。
+  const custom0 = !!t.is_custom;
+  const sd0 = hasSd ? t.sd : (t.mean > 0 && spec.cv > 0 ? Number(t.mean) * spec.cv / 100 : null);
+  const cv0 = hasSd && t.mean > 0 ? Number(t.sd) / Number(t.mean) * 100 : spec.cv;
+
+  const tr = document.createElement("tr");
+  tr.dataset.id = t.id;
+  tr.dataset.ids = JSON.stringify(t.ids || [t.id]);
+  const md = d => (d || "").slice(5);      // 2026-09-01 → 09-01，省出宽度
+  const span = t.lot_start
+    ? '<div class="muted" style="font-size:10.5px;line-height:1.25;white-space:normal">' +
+      esc(md(t.lot_start)) + "~" + esc(md(t.lot_end)) + " · " + (t.lot_n || 0) + "点</div>"
+    : "";
+  const shared = (t.n_inst || 1) > 1;
+  const instCell = shared
+    ? '全部（' + t.n_inst + " 台）" +
+      '<div class="muted" style="font-size:10.5px;line-height:1.25" title="' +
+      esc((t.insts || []).join("、")) + '">' + esc((t.insts || []).map(instShort).join(" / ")) + "</div>" +
+      (t.diff && t.diff.length
+        ? '<div style="font-size:10.5px;line-height:1.25;color:#A32D2D" title="' +
+          esc(t.diff.join("；")) + '">值不一致</div>'
+        : '<div class="muted" style="font-size:10.5px;line-height:1.25">值一致</div>')
+    : esc(instShort(t.instrument));
+  const rg = rgCell(t, tr);
+  tr.innerHTML =
+    "<td>" + esc(t.item_name || t.item_code) +
+    (t.unit ? '<span class="muted"> ' + esc(t.unit) + "</span>" : "") +
+    '<div class="muted" style="font-size:11px;line-height:1.2">' + esc(t.src || "month") + "</div></td>" +
+    '<td style="font-size:12px">' + esc(t.level || "—") +
+    '<div class="muted" style="font-size:11px;line-height:1.2">' + instCell + "</div></td>" +
+    '<td style="white-space:nowrap;font-size:12px">' +
+    '<input type="text" data-f="lot" value="' + esc(t.lot || "") + '" placeholder="未标注" ' +
+    'title="质控品批号，改完自动同步到「质控品批号」栏" ' +
+    'style="width:96px;padding:3px 4px;font-size:12px">' +
+    '<input type="date" data-f="expire" value="' + esc(t.qc_expire || "") + '" ' +
+    'title="质控品效期（挂在批号上，同批号各项目共用）" ' +
+    'style="width:104px;padding:2px 3px;font-size:11.5px;margin-top:2px">' + span + "</td>" +
+    '<td style="white-space:nowrap;font-size:12px">' + rg.html + "</td>" +
+    '<td style="padding:2px 6px"><div style="display:flex;gap:3px;align-items:center;justify-content:flex-end;flex-wrap:nowrap">' +
+    '<input type="number" step="any" data-f="mean" value="' + numStr(t.mean) +
+    '" title="质控品靶值" style="flex:0 0 68px;width:68px;padding:3px 4px;font-size:12px;text-align:right">' +
+    '<input type="number" step="any" data-f="sd" value="' + numStr(sd0, 4) +
+    '" title="设定 SD：判定与 L-J 图控制限用它" style="flex:0 0 68px;width:68px;padding:3px 4px;font-size:12px;text-align:right">' +
+    '<input type="number" step="any" data-f="cv" value="' + numStr(cv0, 3) +
+    '" title="CV%：改它按靶值重算 SD，改 SD 也会同步这里" style="flex:0 0 50px;width:50px;padding:3px 4px;font-size:12px;text-align:right">' +
+    "</div></td>" +
+    '<td style="white-space:nowrap"><span class="tag mute" data-spec="1"></span></td>' +
+    '<td style="white-space:nowrap">' +
+    '<button class="btn sm" data-act="save">存</button> ' +
+    '<button class="btn sm ghost" data-act="spec" title="按规范目标 CV 重算 SD">规范</button></td>';
+
+  const meanIn = tr.querySelector("[data-f=mean]");
+  const sdIn = tr.querySelector("[data-f=sd]");
+  const cvIn = tr.querySelector("[data-f=cv]");
+  const tagEl = tr.querySelector("[data-spec]");
+  const lotIn = tr.querySelector("[data-f=lot]");
+  const expIn = tr.querySelector("[data-f=expire]");
+  const rgBtn = tr.querySelector("[data-f=rgbtn]");
+  let touched = custom0;
+
+  const refreshTag = () => {
+    const m = Number(meanIn.value), sd = Number(sdIn.value);
+    const cur = m > 0 && sd > 0 ? sd / m * 100 : null;
+    paintSpec(tagEl, spec, cur, touched);
+  };
+  refreshTag();
+
+  meanIn.addEventListener("input", () => {
+    const m = Number(meanIn.value);
+    if (!(m > 0)) return;
+    if (!touched && spec.cv > 0) {
+      cvIn.value = numStr(spec.cv);
+      sdIn.value = numStr(m * spec.cv / 100);
+    } else {
+      const cv = Number(cvIn.value);
+      if (cv > 0) sdIn.value = numStr(m * cv / 100);
+    }
+    refreshTag();
+  });
+  cvIn.addEventListener("input", () => {
+    touched = true;
+    const m = Number(meanIn.value), cv = Number(cvIn.value);
+    if (m > 0 && cv > 0) sdIn.value = numStr(m * cv / 100);
+    refreshTag();
+  });
+  sdIn.addEventListener("input", () => {
+    touched = true;
+    const m = Number(meanIn.value), sd = Number(sdIn.value);
+    if (m > 0 && sd > 0) cvIn.value = numStr(sd / m * 100);
+    refreshTag();
+  });
+  // 试剂批号：点按钮开多选弹层，选完立即落库（与批号/效期一样「改完即存」）
+  rgBtn.addEventListener("click", () => {
+    const ids = t.ids && t.ids.length ? t.ids : [Number(t.id)];
+    openLotPicker(rgBtn, t, ids);
+  });
+
+  // 批号 / 效期就地改：失焦即存，并同步到下面两栏（不用再点【存】）
+  // 共用口径下这一行代表多台仪器，逐台改一遍，批号主档按各仪器各自归位。
+  const saveLot = async () => {
+    const lot = lotIn.value.trim(), exp = expIn.value || "";
+    if (lot === (t.lot || "") && exp === (t.qc_expire || "")) return;
+    const ids = t.ids && t.ids.length ? t.ids : [Number(t.id)];
+    for (const one of ids) {
+      const r = await call("update_target_lot", Number(one), lot, exp);
+      if (!r.ok) return fail(r, "批号保存失败");
+    }
+    t.lot = lot;
+    t.qc_expire = exp;
+    toast(ids.length > 1
+      ? "质控批号已更新（" + ids.length + " 台仪器同步）"
+      : "质控批号已更新，已同步到「质控品批号」栏", "ok");
+    reload();
+  };
+  lotIn.addEventListener("change", saveLot);
+  expIn.addEventListener("change", saveLot);
+
+  const saveBtn = tr.querySelector("[data-act=save]");
+  saveBtn.addEventListener("click", async () => {
+    busy(saveBtn, true, "…");
+    // 这一行只存靶值/SD/CV；试剂批号由弹层单独写（多批号要按日期分段，不能整段覆盖）
+    const ids = t.ids && t.ids.length ? t.ids : [Number(t.id)];
+    const m = Number(meanIn.value), sd = Number(sdIn.value);
+    const r = await call("update_targets", [{
+      id: Number(t.id), ids: ids,
+      mean: meanIn.value, sd: sdIn.value, cv: cvIn.value,
+    }]);
+    busy(saveBtn, false);
+    if (!r.ok) return fail(r, "保存失败");
+    if (r.failed) return toast("保存失败：" + ((r.errors[0] || {}).error || "未知原因"), "error");
+    const cv = m > 0 && sd > 0 ? Math.round(sd / m * 10000) / 100 : null;
+    cvIn.value = numStr(cv);
+    t.mean = m;
+    t.sd = sd;
+    t.cv = cv;
+    t.src = "manual";
+    const srcTag = tr.querySelector(".tag:not([data-spec]):not(.custom)");
+    if (srcTag) { srcTag.className = "tag warn"; srcTag.textContent = "manual"; }
+    refreshTag();
+    const old = saveBtn.textContent;
+    saveBtn.textContent = ids.length > 1 ? "已存 " + ids.length + " 台" : "已存";
+    setTimeout(() => saveBtn.textContent = old, 1400);
+  });
+
+  tr.querySelector("[data-act=spec]").addEventListener("click", () => {
+    const m = Number(meanIn.value);
+    if (!(m > 0) || !(spec.cv > 0)) return toast("缺靶值或该项目没有规范 CV", "error");
+    cvIn.value = numStr(spec.cv);
+    sdIn.value = numStr(m * spec.cv / 100);
+    touched = spec.kind !== "custom";
+    refreshTag();
+    toast("已按 " + (spec.src || "规范") + " 填入 SD，点【存】生效", "ok");
+  });
+
+  return tr;
+}
+
+// 全部按规范重算 SD：只改输入框，还需点【全部保存】落库
+function specAllRows() {
+  const rows = TARGETS.filter(tgtVisible);
+  let n = 0;
+  const tb = document.querySelector("#tgtTable tbody");
+  [...tb.children].forEach(tr => {
+    const btn = tr.querySelector("[data-act=spec]");
+    if (btn) { btn.click(); n++; }
+  });
+  toast(n ? "已按规范填入 " + n + " 行，点【全部保存】落库" : "没有可重算的行", n ? "ok" : "error");
+}
+
+async function saveAllRows() {
+  const btn = document.getElementById("btnSaveAll");
+  const tb = document.querySelector("#tgtTable tbody");
+  const rows = TARGETS.filter(tgtVisible);
+  const trs = [...tb.children].filter(tr => tr.querySelector("[data-act=save]"));
+  if (!rows.length || !trs.length) return toast("当前没有可保存的行", "error");
+  busy(btn, true, "保存中…");
+  const rowsOf = tr => {
+    // 批号不在这一批里保存：多批号要按日期分段，走弹层的 set_target_lots
+    let ids = [];
+    try { ids = JSON.parse(tr.dataset.ids || "[]"); } catch (e) { ids = []; }
+    return {
+      id: Number(tr.dataset.id),
+      ids: ids.length ? ids : null,
+      mean: tr.querySelector("[data-f=mean]").value,
+      sd: tr.querySelector("[data-f=sd]").value,
+      cv: tr.querySelector("[data-f=cv]").value,
+    };
+  };
+  const payload = trs.map(rowsOf);
+  const r = await call("update_targets", payload);
+  busy(btn, false);
+  if (!r.ok) return fail(r, "保存失败");
+  const nWritten = r.rows_written && r.rows_written !== r.saved
+    ? "（写入 " + r.rows_written + " 台仪器）" : "";
+  toast("已保存 " + r.saved + " 行" + nWritten + (r.failed ? "，失败 " + r.failed + " 行" : ""), "ok");
+  reload();
+}
+
+// ---------------------------------------------------------------- 质控品批号（主档 + 项目明细）
+let QCLOTS = [];      // 主档，每项带 items
+let CUR_LOT = null;   // 当前展开的批号主档
+
+function renderQcLots(list) {
+  QCLOTS = list || [];
+  paintQcLots();
+  if (CUR_LOT) {
+    const again = QCLOTS.find(x => x.id === CUR_LOT.id);
+    if (again) { CUR_LOT = again; paintQcItems(); }
+    else closeQcItems();
+  }
+}
+
+function paintQcLots() {
+  const tb = document.querySelector("#qcLotTable tbody");
+  if (!QCLOTS.length) {
+    tb.innerHTML = '<tr><td colspan="9" class="muted" style="padding:14px">' +
+      "还没有质控品批号。导入带批号的数据会自动建档，也可以在下方面板手工新增。</td></tr>";
+    return;
+  }
+  tb.innerHTML = QCLOTS.map(h =>
+    '<tr data-id="' + h.id + '"' + (CUR_LOT && CUR_LOT.id === h.id ? ' class="sel"' : "") + '>' +
+    "<td><b>" + esc(h.lot) + "</b></td>" +
+    "<td>" + (h.name ? esc(h.name) : '<span class="muted">—</span>') +
+    (h.vendor ? '<span class="muted"> ' + esc(h.vendor) + "</span>" : "") + "</td>" +
+    '<td style="white-space:nowrap">' + esc(h.level || "—") + "</td>" +
+    '<td class="muted" style="white-space:nowrap">' + esc(h.instrument || "—") + "</td>" +
+    '<td class="muted" style="white-space:nowrap">' + esc(h.start_d || "—") + " ~ " + esc(h.end_d || "") + "</td>" +
+    '<td class="muted" style="white-space:nowrap">' + esc(h.expire_d || "—") + "</td>" +
+    '<td class="num">' + (h.n_items || 0) + "</td>" +
+    '<td><span class="tag ' + (h.src === "manual" ? "warn" : "mute") + '">' + esc(h.src || "import") + "</span></td>" +
+    '<td style="text-align:right;white-space:nowrap">' +
+    '<button class="btn sm" data-act="open">明细</button> ' +
+    '<button class="btn sm ghost" data-act="edit">改</button> ' +
+    '<button class="btn sm ghost" data-act="del">删</button></td></tr>'
+  ).join("");
+
+  tb.querySelectorAll("tr[data-id]").forEach(tr => {
+    const id = Number(tr.dataset.id);
+    const h = QCLOTS.find(x => x.id === id);
+    tr.querySelector("[data-act=open]").addEventListener("click", () => openQcItems(h));
+    tr.querySelector("[data-act=edit]").addEventListener("click", () => fillQcLotForm(h));
+    tr.querySelector("[data-act=del]").addEventListener("click", async e => {
+      const yes = await confirmBox("删除批号「" + h.lot + "」及其 " + h.n_items +
+        " 个项目的靶值？已导入的质控数据不受影响。", "删除");
+      if (!yes) return;
+      busy(e.target, true, "…");
+      const r = await call("delete_qc_lot", id);
+      busy(e.target, false);
+      if (!r.ok) return fail(r, "删除失败");
+      if (CUR_LOT && CUR_LOT.id === id) closeQcItems();
+      reload();
+    });
+  });
+}
+
+function closeQcItems() {
+  CUR_LOT = null;
+  document.getElementById("qcItemBox").style.display = "none";
+}
+
+function openQcItems(h) {
+  CUR_LOT = h;
+  document.getElementById("qcItemBox").style.display = "";
+  paintQcLots();
+  paintQcItems();
+  document.getElementById("qcItemBox").scrollIntoView({ block: "nearest" });
+}
+
+function paintQcItems() {
+  const h = CUR_LOT;
+  document.getElementById("qcItemTitle").textContent =
+    h.lot + " · " + (h.level || "—") + " · " + (h.instrument || "—") +
+    "（" + (h.items || []).length + " 项）";
+  const tb = document.querySelector("#qcItemTable tbody");
+  const items = (h.items || []).slice().sort((a, b) =>
+    String(a.item_code).localeCompare(String(b.item_code)));
+  if (!items.length) {
+    tb.innerHTML = '<tr><td colspan="6" class="muted" style="padding:12px">' +
+      "这个批号还没有项目明细，用下面的输入框逐项添加。</td></tr>";
+    return;
+  }
+  tb.innerHTML = items.map(it =>
+    '<tr data-id="' + it.id + '">' +
+    "<td>" + esc(it.item_name || it.item_code) +
+    (it.item_code && it.item_name ? '<span class="muted"> ' + esc(it.item_code) + "</span>" : "") + "</td>" +
+    '<td style="padding:2px 6px;text-align:right"><input type="number" step="any" data-f="mean" value="' +
+    numStr(it.mean) + '" style="width:110px;padding:3px 5px;font-size:12px;text-align:right"></td>' +
+    '<td style="padding:2px 6px;text-align:right"><input type="number" step="any" data-f="sd" value="' +
+    numStr(it.sd, 4) + '" style="width:100px;padding:3px 5px;font-size:12px;text-align:right"></td>' +
+    '<td class="num" data-f="cv" style="text-align:right">' +
+    (it.mean > 0 && it.sd > 0 ? round2(it.sd / it.mean * 100) : "—") + "</td>" +
+    '<td style="white-space:nowrap"><span class="tag mute" data-spec="1"></span></td>' +
+    '<td style="text-align:right;white-space:nowrap">' +
+    '<button class="btn sm" data-act="save">存</button> ' +
+    '<button class="btn sm ghost" data-act="spec" title="按规范目标 CV 重算 SD">规范</button> ' +
+    '<button class="btn sm ghost" data-act="del">删</button></td></tr>'
+  ).join("");
+
+  tb.querySelectorAll("tr[data-id]").forEach(tr => {
+    const it = items.find(x => x.id === Number(tr.dataset.id));
+    const spec = {
+      cv: it.spec_cv, src: it.spec_src || "", note: it.spec_note || "", name: it.spec_name || "",
+      kind: it.spec_kind || "",
+    };
+    const meanIn = tr.querySelector("[data-f=mean]");
+    const sdIn = tr.querySelector("[data-f=sd]");
+    const cvCell = tr.querySelector("[data-f=cv]");
+    const tagEl = tr.querySelector("[data-spec]");
+    // 与靶值页同一套口径：导入的实验室累积值不算自建，自己改过且与规范不一致才标。
+    // 初值取后端算好的 is_custom——存完 reload 后依据不能又跳回标准名。
+    let touched = !!it.is_custom;
+    const show = () => {
+      const m = Number(meanIn.value), sd = Number(sdIn.value);
+      cvCell.textContent = m > 0 && sd > 0 ? round2(sd / m * 100) : "—";
+      paintSpec(tagEl, spec, m > 0 && sd > 0 ? sd / m * 100 : null, touched);
+    };
+    show();
+    meanIn.addEventListener("input", () => {
+      const m = Number(meanIn.value);
+      if (m > 0 && spec.cv > 0 && !(Number(sdIn.value) > 0)) sdIn.value = numStr(m * spec.cv / 100);
+      touched = true;
+      show();
+    });
+    sdIn.addEventListener("input", () => { touched = true; show(); });
+
+    const btn = tr.querySelector("[data-act=save]");
+    btn.addEventListener("click", async () => {
+      busy(btn, true, "…");
+      const r = await call("save_qc_lot_item", h.id, {
+        item_code: it.item_code, item_name: it.item_name,
+        mean: meanIn.value, sd: sdIn.value,
+      });
+      busy(btn, false);
+      if (!r.ok) return fail(r, "保存失败");
+      toast("已保存，同批号的各数据集靶值已同步", "ok");
+      reload();
+    });
+    tr.querySelector("[data-act=spec]").addEventListener("click", () => {
+      const m = Number(meanIn.value);
+      if (!(m > 0) || !(spec.cv > 0)) return toast("缺靶值或该项目没有规范 CV", "error");
+      sdIn.value = numStr(m * spec.cv / 100);
+      touched = false;
+      show();
+      toast("已按 " + (spec.src || "规范") + " 填入 SD，点【存】生效", "ok");
+    });
+    tr.querySelector("[data-act=del]").addEventListener("click", async e => {
+      const yes = await confirmBox("从该批号明细中删除「" + (it.item_name || it.item_code) + "」？", "删除");
+      if (!yes) return;
+      busy(e.target, true, "…");
+      const r = await call("delete_qc_lot_item", it.id);
+      busy(e.target, false);
+      if (!r.ok) return fail(r, "删除失败");
+      reload();
+    });
+  });
+}
+
+// 点【改】时记下原来是哪一瓶：批号文字被改掉时，靶值行与结果要跟着改名，
+// 不能只当新建一条（否则靶值栏还挂着旧批号，两栏就对不上了）。
+let EDIT_QC_LOT = null;
+
+function fillQcLotForm(h) {
+  EDIT_QC_LOT = h ? { lot: h.lot || "", level: h.level || "", instrument: h.instrument || "" } : null;
+  document.getElementById("qlLot").value = h.lot || "";
+  document.getElementById("qlLevel").value = h.level || "";
+  document.getElementById("qlInst").value = h.instrument || "";
+  document.getElementById("qlName").value = h.name || "";
+  document.getElementById("qlStart").value = h.start_d || "";
+  document.getElementById("qlEnd").value = h.end_d || "";
+  document.getElementById("qlExpire").value = h.expire_d || "";
+  document.getElementById("qlVendor").value = h.vendor || "";
+  document.getElementById("qlNote").value = h.note || "";
+  document.getElementById("qlLot").focus();
+}
+
+// ---------------------------------------------------------------- 试剂批号
+let RGLOTS = [];
+let LAST_LOTS = { qc: [], reagent: [] };   // 数据里实际出现过的批号，用于判断"文件里有没有这批号"
+
+function renderReagentLots(list) {
+  RGLOTS = list || [];
+  paintReagentLots();
+}
+
+function paintReagentLots() {
+  const tb = document.querySelector("#rgLotTable tbody");
+  const kw = document.getElementById("rgSearch").value.trim().toLowerCase();
+  const list = RGLOTS.filter(t => !kw ||
+    [t.lot, t.item_code, t.item_name, t.instrument].join(" ").toLowerCase().includes(kw));
+  document.getElementById("rgCount").textContent =
+    list.length === RGLOTS.length ? "共 " + RGLOTS.length + " 条" : list.length + " / " + RGLOTS.length + " 条";
+  // 文件里没有试剂批号列时，这一栏必然是空的——说清楚原因，别让人以为导入丢了数据
+  const notice = document.getElementById("rgNotice");
+  const rgInData = (LAST_LOTS.reagent || []).length;
+  // 本数据集的行里一条批号都没有：可能是文件没这列，也可能批号簿里的批号属于别的仪器/项目
+  const miss = (TARGETS || []).filter(t => !(t.reagent_lot || "").trim()).length;
+  const allMiss = TARGETS && TARGETS.length && miss === TARGETS.length;
+  if (!RGLOTS.length && !rgInData) {
+    notice.style.display = "";
+    notice.textContent = "当前数据里没有试剂批号（导入文件的列里没有「试剂批号」列）。" +
+      "可以在上方「靶值与 SD」的试剂批号格里直接填，或在这里登记一条，登记后会把落在启用区间内的结果自动补上批号。";
+  } else if (allMiss) {
+    notice.style.display = "";
+    notice.textContent = "这个数据集的 " + TARGETS.length + " 行都还没有试剂批号" +
+      "（导入文件里没有「试剂批号」列）。下表 " + RGLOTS.length +
+      " 条是别的仪器/项目登记过的批号，不会自动套到这些行上。" +
+      "要为当前项目补录，点上方各行行尾的【＋登记批号】，填批号与启用/停用日期，落在区间内的结果会自动补上批号。";
+  } else {
+    notice.style.display = "none";
+  }
+  if (!list.length) {
+    tb.innerHTML = '<tr><td colspan="8" class="muted" style="padding:14px">' +
+      (RGLOTS.length ? "没有匹配的试剂批号" : "还没有试剂批号。导入带试剂批号的数据会自动登记。") + "</td></tr>";
+    return;
+  }
+  tb.innerHTML = list.map(t =>
+    '<tr data-id="' + t.id + '"><td><b>' + esc(t.lot) + "</b></td>" +
+    "<td>" + esc(t.item_name || t.item_code || "—") +
+    (t.item_code && t.item_name ? '<span class="muted"> ' + esc(t.item_code) + "</span>" : "") + "</td>" +
+    '<td class="muted" style="white-space:nowrap">' + esc(t.instrument || "—") + "</td>" +
+    '<td class="muted" style="white-space:nowrap">' + esc(t.start_d || "—") + " ~ " + esc(t.end_d || "") + "</td>" +
+    '<td class="muted" style="white-space:nowrap">' + esc(t.expire_d || "—") + "</td>" +
+    '<td class="muted">' + esc(t.vendor || "—") + "</td>" +
+    '<td><span class="tag ' + (t.src === "manual" ? "warn" : "mute") + '">' + esc(t.src || "import") + "</span></td>" +
+    '<td style="text-align:right;white-space:nowrap">' +
+    '<button class="btn sm ghost" data-act="edit">改</button> ' +
+    '<button class="btn sm ghost" data-act="del">删</button></td></tr>'
+  ).join("");
+
+  tb.querySelectorAll("tr[data-id]").forEach(tr => {
+    const id = Number(tr.dataset.id);
+    const t = RGLOTS.find(x => x.id === id);
+    tr.querySelector("[data-act=edit]").addEventListener("click", () => {
+      document.getElementById("rlLot").value = t.lot || "";
+      document.getElementById("rlCode").value = t.item_code || "";
+      document.getElementById("rlName").value = t.item_name || "";
+      document.getElementById("rlInst").value = t.instrument || "";
+      document.getElementById("rlStart").value = t.start_d || "";
+      document.getElementById("rlEnd").value = t.end_d || "";
+      document.getElementById("rlExpire").value = t.expire_d || "";
+      document.getElementById("rlVendor").value = t.vendor || "";
+      document.getElementById("rlNote").value = t.note || "";
+      document.getElementById("rlLot").focus();
+    });
+    tr.querySelector("[data-act=del]").addEventListener("click", async e => {
+      const yes = await confirmBox("删除试剂批号「" + t.lot + "」？已导入的质控数据不受影响。", "删除");
+      if (!yes) return;
+      busy(e.target, true, "…");
+      const r = await call("delete_lot", id);
+      busy(e.target, false);
+      if (!r.ok) return fail(r, "删除失败");
+      reload();
+    });
+  });
+}
+
+// ---------------------------------------------------------------- 表单绑定
+function itemRows() {
+  return CATALOG.slice().sort((a, b) =>
+    (b.n - a.n) || String(a.code).localeCompare(String(b.code)));
+}
+
+function bindLotForms() {
+  const comboOpts = () => ({
+    rows: itemRows,
+    value: r => r.code,
+    title: r => r.name || r.code,
+    sub: r => r.code + (r.unit ? " · " + r.unit : ""),
+    minWidth: 300,
+  });
+  const instOpts = () => ({
+    rows: () => INSTS.slice().sort((a, b) =>
+      (b.n - a.n) || String(a.name).localeCompare(String(b.name))),
+    value: r => r.name, title: r => r.name,
+    sub: r => (r.n ? r.n + " 点" : "登记过"),
+    minWidth: 220, autofill: false,
+  });
+
+  // 质控品：批号主档
+  const btnQ = document.getElementById("btnQcLotSave");
+  if (!btnQ.dataset.bound) {
+    btnQ.dataset.bound = "1";
+    attachCombo(document.getElementById("qlInst"), instOpts());
+    btnQ.addEventListener("click", async () => {
+      const v = id => document.getElementById(id).value.trim();
+      if (!v("qlLot")) return toast("批号不能为空", "error");
+      busy(btnQ, true, "保存中…");
+      const payload = {
+        lot: v("qlLot"), level: v("qlLevel"), instrument: v("qlInst"),
+        name: v("qlName"), start_d: v("qlStart"), end_d: v("qlEnd"),
+        expire_d: v("qlExpire"), vendor: v("qlVendor"), note: v("qlNote"),
+      };
+      // 改批号/水平/仪器 = 改这一瓶的身份，带上旧值让后台同步靶值行与结果
+      if (EDIT_QC_LOT && (EDIT_QC_LOT.lot !== payload.lot ||
+          EDIT_QC_LOT.level !== payload.level || EDIT_QC_LOT.instrument !== payload.instrument)) {
+        payload.old_lot = EDIT_QC_LOT.lot;
+        payload.old_level = EDIT_QC_LOT.level;
+        payload.old_instrument = EDIT_QC_LOT.instrument;
+      }
+      const r = await call("save_qc_lot", payload);
+      busy(btnQ, false);
+      if (!r.ok) return fail(r, "保存失败");
+      const renamed = !!payload.old_lot;
+      toast(renamed ? "批号已改名，靶值栏与这段结果同步更新" : "批号已保存，接着在项目明细里逐项录靶值", "ok");
+      EDIT_QC_LOT = null;
+      await load();
+      const h = QCLOTS.find(x => x.lot === v("qlLot") && (x.level || "") === v("qlLevel") &&
+        (x.instrument || "") === v("qlInst"));
+      if (h) openQcItems(h);
+    });
+  }
+
+  // 质控品：项目明细新增
+  const btnA = document.getElementById("btnQiAdd");
+  if (!btnA.dataset.bound) {
+    btnA.dataset.bound = "1";
+    const codeEl = document.getElementById("qiCode");
+    const nameEl = document.getElementById("qiName");
+    const meanEl = document.getElementById("qiMean");
+    const sdEl = document.getElementById("qiSd");
+    const hint = document.getElementById("qiHint");
+    let specCv = null;
+    const refreshSpec = async () => {
+      const r = await call("aqs_spec", codeEl.value, nameEl.value, Number(meanEl.value) || null);
+      if (!r || !r.ok) return;
+      specCv = r.cv;
+      hint.textContent = r.cv ? "规范 " + round2(r.cv) + "%（" + (r.src || "") + "）" : "";
+      const m = Number(meanEl.value);
+      if (specCv > 0 && m > 0 && !sdEl.value) sdEl.value = numStr(m * specCv / 100);
+    };
+    attachCombo(codeEl, { ...comboOpts(), onPick: r => { if (r.name) nameEl.value = r.name; refreshSpec(); } });
+    attachCombo(nameEl, {
+      ...comboOpts(), value: r => r.name || r.code,
+      onPick: r => { codeEl.value = r.code; refreshSpec(); },
+    });
+    meanEl.addEventListener("input", () => {
+      const m = Number(meanEl.value);
+      if (specCv > 0 && m > 0) sdEl.value = numStr(m * specCv / 100);
+    });
+    btnA.addEventListener("click", async () => {
+      if (!CUR_LOT) return toast("先在上面点一个批号的【明细】", "error");
+      const code = codeEl.value.trim(), name = nameEl.value.trim();
+      if (!code && !name) return toast("项目代码与名称至少填一个", "error");
+      if (!(Number(meanEl.value) > 0)) return toast("请填靶值", "error");
+      busy(btnA, true, "添加中…");
+      const r = await call("save_qc_lot_item", CUR_LOT.id, {
+        item_code: code, item_name: name, mean: meanEl.value, sd: sdEl.value,
+      });
+      busy(btnA, false);
+      if (!r.ok) return fail(r, "添加失败");
+      codeEl.value = ""; nameEl.value = ""; meanEl.value = ""; sdEl.value = "";
+      hint.textContent = ""; specCv = null;
+      toast("已加入明细", "ok");
+      reload();
+    });
+  }
+
+  // 试剂批号
+  const btnR = document.getElementById("btnRgLotSave");
+  if (!btnR.dataset.bound) {
+    btnR.dataset.bound = "1";
+    const codeEl = document.getElementById("rlCode");
+    const nameEl = document.getElementById("rlName");
+    attachCombo(codeEl, { ...comboOpts(), onPick: r => { if (r.name) nameEl.value = r.name; } });
+    attachCombo(nameEl, {
+      ...comboOpts(), value: r => r.name || r.code,
+      onPick: r => { codeEl.value = r.code; },
+    });
+    attachCombo(document.getElementById("rlInst"), instOpts());
+    btnR.addEventListener("click", async () => {
+      const v = id => document.getElementById(id).value.trim();
+      if (!v("rlLot")) return toast("批号不能为空", "error");
+      busy(btnR, true, "保存中…");
+      const r = await call("save_lot", {
+        kind: "reagent", lot: v("rlLot"), item_code: v("rlCode"), item_name: v("rlName"),
+        instrument: v("rlInst"), start_d: v("rlStart"), end_d: v("rlEnd"),
+        expire_d: v("rlExpire"), vendor: v("rlVendor"), note: v("rlNote"),
+      });
+      busy(btnR, false);
+      if (!r.ok) return fail(r, "保存失败");
+      toast("试剂批号已保存：" + v("rlLot"), "ok");
+      ["rlLot", "rlCode", "rlName", "rlNote"].forEach(id => document.getElementById(id).value = "");
+      reload();
+    });
+  }
+
+  // 筛选控件只绑一次
+  const mSel = document.getElementById("tgtMonth");
+  if (!mSel.dataset.bound) {
+    mSel.dataset.bound = "1";
+    mSel.onchange = () => { TF.month = mSel.value; paintTargets(); };
+    const lSel = document.getElementById("tgtLot");
+    lSel.onchange = () => { TF.lot = lSel.value; paintTargets(); };
+    const gSel = document.getElementById("tgtGroup");
+    gSel.onchange = () => { TF.group = gSel.value; paintTargets(); };
+    const iSel = document.getElementById("tgtInst");
+    iSel.onchange = () => { TF.inst = iSel.value; paintTargets(); };
+    document.getElementById("tgtCustomOnly").onchange = e => {
+      TF.custom = e.target.checked;
+      paintTargets();
+    };
+    document.getElementById("btnSpecAll").onclick = specAllRows;
+    document.getElementById("btnSaveAll").onclick = saveAllRows;
+    document.getElementById("rgSearch").addEventListener("input", paintReagentLots);
+  }
+}
+
+function renderLogs(list) {
+  const tb = document.querySelector('#logTable tbody');
+  if (!list.length) {
+    tb.innerHTML = '<tr><td colspan="7" class="muted" style="padding:14px">没有导入记录</td></tr>';
+    return;
+  }
+  tb.innerHTML = list.map(l =>
+    '<tr><td class="muted" style="white-space:nowrap">' + esc(l.at || '') + '</td>' +
+    '<td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' +
+    esc(l.file || '') + '">' + esc(basename(l.file || '')) + '</td>' +
+    '<td class="num">' + (l.rows || 0) + '</td>' +
+    '<td class="muted">' + esc(l.months || '—') + '</td>' +
+    '<td class="muted">' + esc(l.qc_lots || '—') + '</td>' +
+    '<td class="muted">' + esc(l.reagent_lots || '—') + '</td>' +
+    '<td class="muted" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' +
+    esc(l.note || '') + '">' + esc(l.note || '') + '</td></tr>').join('');
+}
+
+function basename(p) {
+  if (!p) return '—';
+  const parts = String(p).split(/[\\/]/);
+  return parts[parts.length - 1] || p;
+}
+
+function reload() {
+  load().catch(e => toast('刷新失败：' + e.message, 'error'));
+}
+</script>
+</body>
+</html>

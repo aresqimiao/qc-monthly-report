@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>报告编辑 · 检验科室内质控月报</title>
+<link rel="stylesheet" href="app.css">
+<script src="common.js"></script>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="wrap wide">
+  <div class="splash">正在加载报告…</div>
+  <div id="boot" style="display:none">
+    <div style="display:flex;align-items:flex-start;gap:16px;margin-bottom:6px;flex-wrap:wrap">
+      <div style="flex:1;min-width:260px">
+        <h1 style="margin-bottom:2px" id="repTitle"></h1>
+        <p class="lead" style="margin:0" id="repMeta"></p>
+        <p class="muted" style="margin:4px 0 0;font-size:11.5px" id="repRule"></p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="muted" id="updAt"></span>
+        <button class="btn ghost" id="btnRecalc" title="按当前设置的规则重新判定，手写过的栏目保留">按当前规则重算</button>
+        <button class="btn ghost" id="btnManage">常用表述管理</button>
+        <button class="btn primary" id="btnWord">导出 Word</button>
+        <button class="btn" id="btnXlsx">导出 Excel</button>
+        <button class="btn ghost" id="btnHome">返回工作台</button>
+      </div>
+    </div>
+
+    <div class="rep-grid" style="margin-top:16px">
+      <div class="toc">
+        <div class="sec">章节</div>
+        <div id="tocBox"></div>
+      </div>
+      <div>
+        <div id="blockBox"></div>
+        <div class="card tight">
+          <h3>导出前检查</h3>
+          <div class="note">
+            失控表的「原因分析 / 纠正措施 / 验证结果」三列可直接在表格里填写，每列表头有「常用表述」按钮；
+            填完点表格下方的「保存处置记录」，下次用同一数据集重新生成报告时会自动带回来（也可从 Excel 导入）。
+            CAPA 表按本月数据自动预填，责任人与时限请按科室分工确认。
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="phMask" class="mask" style="display:none"></div>
+<div id="popHost"></div>
+
+<script>
+let RID = 0;
+let DSID = 0;
+let REP = null;
+let PHRASES = {};
+
+const CAT_LABEL = {
+  cause: '原因分析', action: '纠正措施', verify: '验证结果',
+  problem: '存在问题', plan: '下月计划',
+};
+
+bootPage('report_edit', async () => {
+  RID = Number(q('id')) || 0;
+  if (!RID) { toast('缺少报告参数', 'error'); return go('index.html'); }
+
+  const r = await call('get_report', RID);
+  if (!r.ok) { toast(r.error || '报告不存在', 'error'); return setTimeout(() => go('index.html'), 1200); }
+
+  document.getElementById('boot').style.display = '';
+  REP = r.rep;
+  DSID = REP.dataset_id || 0;
+  PHRASES = r.phrases || {};
+  render(REP);
+  call('set_current', null, RID);
+});
+
+async function recalcReport(btn) {
+  const ok = await confirmBox(
+    '按当前规则重新判定整份报告？手写过的栏目会保留正文，已在设置里关闭的栏目会从报告中隐藏'
+    + '（正文不会丢，重新开启后再重算即可恢复）。', '重算');
+  if (!ok) return;
+  busy(btn, true, '重算中…');
+  try {
+    const r = await call('recalc_report', RID);
+    if (!r.ok) return fail(r, '重算失败');
+    const rate = (r.rate == null) ? '—' : Number(r.rate).toFixed(2) + '%';
+    if (r.reuse) {
+      // 数据、规则、栏目开关都没变，服务端直接复用了上次结果，没有真的重算
+      toast('数据与判定规则均未变化，已沿用上次重算结果：' + r.points +
+        ' 个质控点，失控 ' + r.rejects + ' 起，在控率 ' + rate, 'ok');
+    } else {
+      toast('已按「' + (r.rule_name || '当前规则') + '」重算：' + r.points +
+        ' 个质控点，失控 ' + r.rejects + ' 起，在控率 ' + rate +
+        (r.hidden ? '；' + r.hidden + ' 个已关闭栏目已隐藏' : ''), 'ok');
+    }
+    const nr = await call('get_report', RID);
+    if (nr.ok) {
+      REP = nr.rep;
+      PHRASES = nr.phrases || PHRASES;
+      render(REP);
+    }
+  } finally {
+    busy(btn, false);
+  }
+}
+
+function render(rep) {
+  document.title = rep.title + ' · 检验科室内质控月报';
+  document.getElementById('repTitle').textContent = rep.title;
+  document.getElementById('repMeta').textContent =
+    [rep.lab_name, rep.campus, rep.dept].filter(Boolean).join('　') +
+    '　·　' + (rep.month || '') +
+    '　·　报告人 ' + (rep.author || '—') + '　审核 ' + (rep.reviewer || '—');
+  document.getElementById('updAt').textContent = rep.updated_at || '';
+
+  let ruleName = '';
+  try {
+    const rj = JSON.parse(rep.rules_json || '{}');
+    ruleName = rj.name || '';
+  } catch (e) { ruleName = ''; }
+  let scope = '';
+  try { scope = (JSON.parse(rep.meta_json || '{}').chart_scope) || ''; } catch (e) { scope = ''; }
+  document.getElementById('repRule').textContent = (ruleName
+    ? '判定规则：' + ruleName + '（生成时固化，改动设置后可点「按当前规则重算」刷新）'
+    : '判定规则：未记录（旧版报告按当时内置规则生成）')
+    + '　·　L-J 图：' + (scope === 'all' ? '当月全部项目' : '仅失控项目');
+
+  const btnRecalc = document.getElementById('btnRecalc');
+  btnRecalc.onclick = () => recalcReport(btnRecalc);
+
+  const btnWord = document.getElementById('btnWord');
+  btnWord.onclick = () => exportDocx(RID, btnWord);
+  const btnXlsx = document.getElementById('btnXlsx');
+  btnXlsx.onclick = () => exportXlsx(RID, btnXlsx);
+  document.getElementById('btnHome').onclick = () => go('index.html');
+  document.getElementById('btnManage').onclick = () => openManager('cause');
+
+  const body = rep.blocks.filter(b => b.type !== 'form');
+  const toc = document.getElementById('tocBox');
+  toc.innerHTML = body.map(b => '<a data-goto="b' + b.id + '">' + esc(b.title) + '</a>').join('');
+  toc.addEventListener('click', e => {
+    const a = e.target.closest('a[data-goto]');
+    if (!a) return;
+    const el = document.getElementById(a.dataset.goto);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  const box = document.getElementById('blockBox');
+  box.innerHTML = '';
+  body.forEach(b => box.appendChild(renderBlock(b)));
+  fitCells();
+}
+
+/* 表格刚构建时还没进 DOM，量不出真实高度，进入页面后统一重算一遍，
+   否则内容长的格子会被裁掉半行。 */
+function fitCells() {  setTimeout(() => {
+    document.querySelectorAll('.tbl-edit textarea.cell-ta').forEach(ta => {
+      ta.style.height = '';
+      autoGrow(ta);
+    });
+  }, 0);
+}
+
+function chipSet(key) {
+  if (key === 'sec6_problem') return (PHRASES.problem || []);
+  if (key === 'sec8_plan') return (PHRASES.plan || []);
+  return (PHRASES.cause || []).slice(0, 5).concat((PHRASES.action || []).slice(0, 4));
+}
+
+/* 填充某个文本块的常用表述 chips。抽成独立函数，管理弹窗保存/新增/删除后
+   调 refreshAllChips() 重填，实现「不重启也能实时刷新」。 */
+function fillChips(pick, key, ta, st, bid) {
+  pick.innerHTML = '';
+  chipSet(key).forEach(p => {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    c.textContent = p.text;
+    c.addEventListener('mousedown', e => e.preventDefault());
+    c.addEventListener('click', () => {
+      insertAtCaret(ta, c.textContent.trim());
+      sizeTa(ta);
+      saveBlock(bid, ta.value, st);
+      if (p.id) call('use_phrase', p.id);
+    });
+    pick.appendChild(c);
+  });
+  const more = document.createElement('span');
+  more.className = 'chip ghost';
+  more.textContent = '＋ 自建 / 管理';
+  more.addEventListener('mousedown', e => e.preventDefault());
+  more.addEventListener('click', () => openManager(key === 'sec6_problem' ? 'problem'
+    : key === 'sec8_plan' ? 'plan' : 'cause'));
+  pick.appendChild(more);
+}
+
+/* 管理弹窗改动表述后，重填页面所有文本块的 chips，让新表述立刻出现 */
+function refreshAllChips() {
+  document.querySelectorAll('.pick[data-key]').forEach(pick => {
+    const key = pick.dataset.key;
+    const block = pick.closest('.block');
+    if (!block) return;
+    const ta = block.querySelector('textarea.body-edit');
+    const st = block.querySelector('.saved');
+    const bid = Number(block.id.replace('b', '')) || 0;
+    if (ta) fillChips(pick, key, ta, st, bid);
+  });
+}
+
+/* 改某个区块的标题（撤图后剩下的图要重新编号） */
+function setBlockTitle(bid, title) {
+  const el = document.getElementById('b' + bid);
+  if (!el) return;
+  const h = el.querySelector('h3');
+  if (h) h.textContent = title;
+  const a = document.querySelector('#tocBox a[data-goto="b' + bid + '"]');
+  if (a) a.textContent = title;
+}
+
+/* 撤掉一个区块：项目当月已没有失控点，对应的 L-J 图不再保留 */
+function dropBlock(bid) {
+  const el = document.getElementById('b' + bid);
+  if (el) el.remove();
+  const a = document.querySelector('#tocBox a[data-goto="b' + bid + '"]');
+  if (a) a.remove();
+  renumberChartTitles();
+}
+
+/* 撤图后剩下的图按顺序重排「图 1、图 2…」，与后端已改过的标题保持一致 */
+function renumberChartTitles() {
+  let n = 0;
+  document.querySelectorAll('#blockBox .block[data-chart="1"]').forEach(el => {
+    n += 1;
+    const h = el.querySelector('h3');
+    if (!h) return;
+    const t = h.textContent.replace(/^图\s*\d+/, '图 ' + n);
+    if (t !== h.textContent) {
+      h.textContent = t;
+      const a = document.querySelector('#tocBox a[data-goto="' + el.id + '"]');
+      if (a) a.textContent = t;
+    }
+  });
+}
+
+function renderBlock(b) {
+  const w = document.createElement('div');
+  w.className = 'block';
+  w.id = 'b' + b.id;
+  if (b.type === 'chart') w.dataset.chart = '1';
+
+  const h = document.createElement('h3');
+  h.textContent = b.title;
+  w.appendChild(h);
+
+  if (b.type === 'text') {
+    const ta = document.createElement('textarea');
+    ta.className = 'body-edit';
+    ta.value = b.body || '';
+    ta.style.minHeight = autoHeight((b.body || '').length);
+    ta.dataset.touched = '';
+    ta.addEventListener('focus', () => { ta.dataset.touched = '1'; });
+    w.appendChild(ta);
+
+    const tools = document.createElement('div');
+    tools.className = 'tools';
+    const st = document.createElement('span');
+    st.className = 'saved';
+    tools.appendChild(st);
+    const lb = document.createElement('span');
+    lb.className = 'muted';
+    lb.style.fontSize = '11.5px';
+    lb.textContent = '常用表述（点击插入到光标处）：';
+    tools.appendChild(lb);
+    const pick = document.createElement('div');
+    pick.className = 'pick';
+    pick.dataset.key = b.key;
+    fillChips(pick, b.key, ta, st, b.id);
+    tools.appendChild(pick);
+    w.appendChild(tools);
+
+    let timer = null;
+    ta.addEventListener('input', () => {
+      sizeTa(ta);
+      st.textContent = '保存中…';
+      st.style.color = 'var(--ink-3)';
+      clearTimeout(timer);
+      timer = setTimeout(() => saveBlock(b.id, ta.value, st), 800);
+    });
+
+  } else if (b.type === 'table') {
+    if (b.body) {
+      const p = document.createElement('p');
+      p.style.cssText = 'font-size:13px;color:var(--ink-2);margin:0 0 10px';
+      p.textContent = b.body;
+      w.appendChild(p);
+    }
+    const editable = b.data.editable || [];
+    if (editable.length) {
+      w.appendChild(buildEditTable(b, editable, b.data.phrase_cat || []));
+      const bar = document.createElement('div');
+      bar.className = 'tools';
+      const save = document.createElement('button');
+      save.className = 'btn sm primary';
+      save.textContent = '保存处置记录';
+      const add = document.createElement('button');
+      add.className = 'btn sm ghost';
+      add.textContent = '＋ 添加一行';
+      const imp = document.createElement('button');
+      imp.className = 'btn sm ghost';
+      imp.textContent = '从 Excel 导入处置记录';
+      const st = document.createElement('span');
+      st.className = 'saved';
+      bar.append(save, add, imp, st);
+      w.appendChild(bar);
+
+      add.onclick = () => {
+        const t = w.querySelector('.tbl-edit');
+        addRow(t, editable.length);
+        bindRowButtons(t, b);
+      };
+      imp.onclick = async () => {
+        busy(imp, true, '选择文件…');
+        const r = await call('import_actions', DSID, '');
+        busy(imp, false);
+        if (r.cancelled) return;
+        if (!r.ok) return fail(r, '导入失败');
+        st.textContent = '已从「' + r.file + '」导入 ' + r.n + ' 条，重新生成报告后生效';
+        st.style.color = 'var(--green)';
+      };
+      save.onclick = async () => {
+        const t = w.querySelector('.tbl-edit');
+        const rows = collectRows(t, editable.length);
+        const metas = metaOf(t);
+        busy(save, true, '保存中…');
+        const res = await call('save_block', b.id, null, Object.assign({}, b.data, { rows: rows, rows_meta: metas }));
+        const payload = rows.map((r, i) => ({
+          d: (metas[i] || {}).d || '',
+          item_code: (metas[i] || {}).item_code || '',
+          item_name: r[1] || '',
+          level: (metas[i] || {}).level || r[2] || '',
+          cause: r[7] || '', action: r[8] || '', verify: r[9] || '',
+        }));
+        const r = await call('save_actions', DSID, payload);
+        busy(save, false);
+        st.textContent = r.ok ? ('已保存 ' + r.n + ' 条 · ' + (r.at || '')) : (r.error || '保存失败');
+        st.style.color = r.ok ? 'var(--green)' : 'var(--red)';
+        // 删掉的失控记录，图上对应的点已一并去掉，这里把新图换上去
+        if (res && res.charts && res.charts.length) {
+          res.charts.forEach(c => {
+            const img = document.querySelector('img.chart-img[data-bid="' + c.bid + '"]');
+            if (img && c.src) img.src = c.src;
+            if (c.title) setBlockTitle(c.bid, c.title);
+          });
+          st.textContent += ' · 已同步更新 ' + res.charts.length + ' 张质控图';
+        }
+        // 这个项目当月已经没有失控点了，对应的图整块撤掉，剩下的图重新编号
+        if (res && res.deleted_charts && res.deleted_charts.length) {
+          res.deleted_charts.forEach(id => dropBlock(id));
+          st.textContent += ' · 已移除 ' + res.deleted_charts.length + ' 张（该项目本月已无失控点）';
+        }
+      };
+    } else {
+      w.appendChild(buildTable(b, false));
+    }
+    w.appendChild(buildNote(b));
+
+  } else if (b.type === 'table_custom') {
+    if (b.body) {
+      const p = document.createElement('p');
+      p.style.cssText = 'font-size:13px;color:var(--ink-2);margin:0 0 10px';
+      p.textContent = b.body;
+      w.appendChild(p);
+    }
+    const all = (b.data.header || []).map((_, i) => i);
+    const cats = ['problem', 'action', '', '', 'verify'];   // 责任人与时限没有常用表述
+    const t = buildEditTable(b, all, cats);
+    w.appendChild(t);
+
+    const bar = document.createElement('div');
+    bar.className = 'tools';
+    const btn = document.createElement('button');
+    btn.className = 'btn sm';
+    btn.textContent = '保存表格';
+    const add = document.createElement('button');
+    add.className = 'btn sm ghost';
+    add.textContent = '＋ 添加一行';
+    const st = document.createElement('span');
+    st.className = 'saved';
+    const tip = document.createElement('span');
+    tip.className = 'muted';
+    tip.style.fontSize = '11.5px';
+    tip.textContent = '按本月质控情况自动预填，可直接修改';
+    bar.append(btn, add, st, tip);
+    w.appendChild(bar);
+    w.appendChild(buildNote(b));
+
+    add.onclick = () => { addRow(t, all.length); bindRowButtons(t, b); };
+    btn.addEventListener('click', async () => {
+      const rows = collectRows(t, all.length);
+      const header = [...t.querySelectorAll('thead th')].map(th => th.innerText.trim())
+        .filter(x => x !== '操作');
+      busy(btn, true, '保存中…');
+      const r = await call('save_block', b.id, null,
+        Object.assign({}, b.data || {}, { header: header, rows: rows }));
+      busy(btn, false);
+      if (!r.ok) return fail(r, '保存失败');
+      st.textContent = '已保存 ' + (r.at || '');
+      st.style.color = 'var(--green)';
+    });
+
+  } else if (b.type === 'chart') {
+    const src = (b.data && b.data.src) || '';
+    if (src) {
+      const img = document.createElement('img');
+      img.className = 'chart-img';
+      img.src = src;
+      img.alt = b.title;
+      img.dataset.bid = b.id;        // 删失控记录后按 block id 找回这张图刷新
+      w.appendChild(img);
+    } else {
+      const p = document.createElement('div');
+      p.className = 'muted';
+      p.textContent = '图表文件已丢失，可重新生成报告。';
+      w.appendChild(p);
+    }
+  }
+  return w;
+}
+
+// 表格下方的表注（如失控标记说明、警告汇总），Word 导出时排在表下，预览也要一致
+function buildNote(b) {
+  const txt = ((b.data && b.data.note) || '').trim();
+  if (!txt) return document.createDocumentFragment();
+  const p = document.createElement('p');
+  p.style.cssText = 'font-size:11.5px;color:var(--ink-3);line-height:1.6;margin:8px 0 0';
+  p.textContent = txt;
+  return p;
+}
+
+function buildTable(b, editable) {
+  const d = b.data || {};
+  const header = d.header || [];
+  const rows = d.rows || [];
+  const wrap = document.createElement('div');
+  wrap.className = 'tbl-wrap';
+  const t = document.createElement('table');
+  const thead = document.createElement('thead');
+  const tr = document.createElement('tr');
+  header.forEach(x => {
+    const th = document.createElement('th');
+    th.textContent = x;
+    tr.appendChild(th);
+  });
+  thead.appendChild(tr);
+  t.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  rows.forEach(r => {
+    const row = document.createElement('tr');
+    r.forEach((cell, i) => {
+      const td = document.createElement('td');
+      const txt = cell == null ? '' : String(cell);
+      td.textContent = txt;
+      if (i === r.length - 1 && !editable) {
+        if (txt.includes('超限') || txt.includes('失控')) {
+          td.innerHTML = '<span class="tag bad">' + esc(txt) + '</span>';
+        } else if (txt.includes('达标')) {
+          td.innerHTML = '<span class="tag ok">' + esc(txt) + '</span>';
+        }
+      }
+      if (editable) td.contentEditable = 'true';
+      row.appendChild(td);
+    });
+    tbody.appendChild(row);
+  });
+  t.appendChild(tbody);
+  wrap.appendChild(t);
+  return wrap;
+}
+
+/* 每列的建议宽度：长文本列（原因/措施/验证/问题）一次就能看到两三行，
+   短列不再被长列挤成两行。表格按这些宽度用 fixed 布局，列宽可手动拖。 */
+const COL_W = {
+  '日期': 96, '项目': 140, '水平': 80, '判定': 64, '违反规则': 100,
+  '误差类型': 96, '测定值': 100, '原因分析': 230, '纠正措施': 230, '验证结果': 190,
+  '存在问题': 260, '责任人': 100, '完成时限': 110, '验证方式': 240,
+  // V0.38 多列表格新增列：不登记就按 120 均分，11 列会把项目名压成两行
+  '仪器': 92, '试剂批号': 90, '日期区间': 100, 'n': 48,
+  '均值': 84, 'SD': 68, 'CV%': 60, '批间偏差%': 84,
+};
+const OP_W = 62;   // 操作列要放得下「操作」两个字和删除按钮，太窄会撑出横向滚动
+
+function colWidth(header, i) {
+  const h = String(header[i] == null ? '' : header[i]).trim();
+  return COL_W[h] || (i === 0 ? 96 : 120);
+}
+
+/* 可编辑表格：指定列换成 textarea，表头带「常用表述」，行可增删。
+   操作列只在界面上有，保存时按 ncol 截断，不会混进报告数据。 */
+function buildEditTable(b, editable, cats) {
+  const d = b.data || {};
+  const header = d.header || [];
+  const rows = d.rows || [];
+  const metas = d.rows_meta || [];
+  const ncol = header.length;
+  // 用建议像素宽折算成百分比，总宽恒等于 100%，表格随窗口自适应，不再写死总像素
+  const ws = header.map((_, i) => colWidth(header, i));
+  const total = ws.reduce((a, x) => a + x, 0) + OP_W;
+  const opPct = Math.round((OP_W / total) * 1000) / 10;
+  const pcts = ws.map(w => Math.round((w / total) * 1000) / 10);
+  // 每列各自四舍五入会攒出 0.x% 的余量，总量超过 100% 就会横向滚 6px，
+  // 把差额补给最后一列，保证「合计 = 100%」严丝合缝
+  const drift = Math.round((100 - opPct - pcts.reduce((a, x) => a + x, 0)) * 10) / 10;
+  const last = pcts.length - 1;
+  pcts[last] = Math.round((pcts[last] + drift) * 10) / 10;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'tbl-wrap';
+  const t = document.createElement('table');
+  t.className = 'tbl-edit';
+  // fixed 布局 + 百分比列宽：长句在格子里换行，表格宽度始终等于容器宽度
+  t.style.tableLayout = 'fixed';
+  t.style.width = '100%';
+
+  const cg = document.createElement('colgroup');
+  pcts.concat([opPct]).forEach(p => {
+    const col = document.createElement('col');
+    col.style.width = p + '%';
+    cg.appendChild(col);
+  });
+  t.appendChild(cg);
+
+  const thead = document.createElement('thead');
+  const tr = document.createElement('tr');
+  header.forEach((x, i) => {
+    const th = document.createElement('th');
+    if (editable.includes(i)) {
+      const sp = document.createElement('span');
+      sp.textContent = x;
+      th.appendChild(sp);
+      const cat = (cats && cats[editable.indexOf(i)]) || '';
+      if (!cat) { addGrip(th); tr.appendChild(th); return; }   // 责任人/时限这类列不需要表述按钮
+      const bt = document.createElement('button');
+      bt.className = 'th-ph';
+      bt.textContent = '常用表述';
+      bt.addEventListener('mousedown', e => e.preventDefault());
+      bt.addEventListener('click', () => {
+        openPhraseMenu(bt, cat, txt => insertToCol(t, i, txt));
+      });
+      th.appendChild(bt);
+    } else {
+      th.textContent = x;
+    }
+    addGrip(th);
+    tr.appendChild(th);
+  });
+  const opTh = document.createElement('th');
+  opTh.className = 'op';
+  opTh.textContent = '操作';
+  tr.appendChild(opTh);
+  thead.appendChild(tr);
+  t.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  t.appendChild(tbody);
+
+  (rows.length ? rows : [Array(ncol).fill('')]).forEach((r, ri) => {
+    tbody.appendChild(makeRow(r, metas[ri], editable, ncol));
+  });
+
+  bindRowButtons(t, b);
+  bindColGrips(t);
+  wrap.appendChild(t);
+  return wrap;
+}
+
+function addGrip(th) {
+  const g = document.createElement('span');
+  g.className = 'col-grip';
+  g.title = '拖动调整列宽，双击恢复默认';
+  th.appendChild(g);
+}
+
+/* 拖动表头右边缘改列宽：调百分比，相邻列反向补偿，总宽恒 100%，
+   窗口缩放时表格仍自适应，不会超出页面右侧。双击列边恢复该列建议宽度。 */
+function bindColGrips(t) {
+  const cols = [...t.querySelectorAll('colgroup col')];
+  const n = cols.length;
+  const curPct = i => {
+    const m = /([\d.]+)%/.exec(cols[i].style.width || '');
+    return m ? parseFloat(m[1]) : 0;
+  };
+  const setPct = (i, p) => { cols[i].style.width = Math.max(4, Math.round(p * 10) / 10) + '%'; };
+  t.querySelectorAll('thead th').forEach((th, i) => {
+    const g = th.querySelector('.col-grip');
+    if (!g || i >= n - 1) return;
+    g.addEventListener('mousedown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = t.getBoundingClientRect();
+      const x0 = e.clientX;
+      const p0 = curPct(i), p1 = curPct(i + 1);
+      const move = ev => {
+        const dx = (ev.clientX - x0) / rect.width * 100;   // 像素位移 → 百分比
+        const np = Math.max(4, p0 + dx);
+        const cap = p0 + p1 - 4;                            // 邻居列不能低于 4%
+        const clamped = Math.min(np, cap);
+        setPct(i, clamped);
+        setPct(i + 1, p0 + p1 - clamped);
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        document.body.classList.remove('col-drag');
+      };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+      document.body.classList.add('col-drag');
+    });
+    g.addEventListener('dblclick', () => {
+      const header = [...t.querySelectorAll('thead th')].map(x => x.innerText.trim());
+      const ws = header.map((_, j) => colWidth(header, j));
+      const tot = ws.reduce((a, x) => a + x, 0) + OP_W;
+      // 整表恢复默认比例
+      header.forEach((_, j) => {
+        const p = j === header.length
+          ? OP_W : ws[j];
+        setPct(j, (p / tot) * 100);
+      });
+    });
+  });
+}
+
+function makeRow(cells, meta, editable, ncol) {
+  const tr = document.createElement('tr');
+  tr.dataset.meta = JSON.stringify(meta || {});
+  for (let i = 0; i < ncol; i++) {
+    const td = document.createElement('td');
+    const v = cells[i] == null ? '' : String(cells[i]);
+    if (editable.includes(i)) {
+      const ta = document.createElement('textarea');
+      ta.className = 'cell-ta';
+      ta.value = v;
+      ta.rows = 1;
+      ta.dataset.touched = '';
+      ta.addEventListener('focus', () => { ta.dataset.touched = '1'; });
+      ta.addEventListener('input', () => autoGrow(ta));
+      td.appendChild(ta);
+    } else {
+      td.textContent = v;
+    }
+    tr.appendChild(td);
+  }
+  const op = document.createElement('td');
+  op.className = 'op';
+  const del = document.createElement('button');
+  del.className = 'row-del';
+  del.textContent = '×';
+  del.title = '删除这一行';
+  op.appendChild(del);
+  tr.appendChild(op);
+  return tr;
+}
+
+function bindRowButtons(t, b) {
+  t.querySelectorAll('.row-del').forEach(btn => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const tr = btn.closest('tr');
+      const tbody = tr.parentNode;
+      if (tbody.children.length <= 1) {
+        // 最后一行的删除＝清空内容，表格结构留着，否则用户没法再加
+        [...tr.querySelectorAll('textarea')].forEach(ta => { ta.value = ''; ta.rows = 1; });
+        [...tr.children].forEach(td => {
+          if (!td.querySelector('textarea') && !td.classList.contains('op')) td.textContent = '';
+        });
+        tr.dataset.meta = '{}';
+        return;
+      }
+      tr.remove();
+    });
+  });
+  t.querySelectorAll('textarea.cell-ta').forEach(ta => {
+    if (ta.dataset.auto) return;
+    ta.dataset.auto = '1';
+    autoGrow(ta);
+    ta.addEventListener('input', () => {
+      const w = t.closest('.block');
+      if (w) { const st = w.querySelector('.saved'); if (st) st.textContent = '有未保存的修改'; }
+    });
+  });
+}
+
+function addRow(t, ncol) {
+  const tbody = t.querySelector('tbody');
+  tbody.appendChild(makeRow([], {}, [...Array(ncol).keys()], ncol));
+  const last = tbody.lastElementChild;
+  const ta = last.querySelector('textarea');
+  if (ta) ta.focus();
+  bindRowButtons(t, null);
+}
+
+function collectRows(t, ncol) {
+  return [...t.querySelectorAll('tbody tr')].map(tr =>
+    [...tr.children].slice(0, ncol).map(td => {
+      const ta = td.querySelector('textarea');
+      return (ta ? ta.value : td.innerText).trim();
+    }));
+}
+
+function metaOf(t) {
+  return [...t.querySelectorAll('tbody tr')].map(tr => {
+    try { return JSON.parse(tr.dataset.meta || '{}'); } catch (e) { return {}; }
+  });
+}
+
+function insertToCol(t, col, text) {
+  const tas = [...t.querySelectorAll('tbody tr')].map(tr => tr.children[col]).filter(Boolean)
+    .map(td => td.querySelector('textarea')).filter(Boolean);
+  let ta = t._lastTa && tas.includes(t._lastTa) ? t._lastTa : null;
+  if (!ta) ta = tas.find(x => !x.value.trim()) || tas[tas.length - 1];
+  if (!ta) return;
+  insertAtCaret(ta, text);
+  autoGrow(ta);
+  ta.focus();
+}
+
+/* 只长不缩：用户手动把格子拖高之后，继续打字不会把高度弹回去；
+   反之删字也不会突然塌掉，需要收起来拖一下下边缘即可。 */
+function autoGrow(ta) {
+  const cur = parseFloat(ta.style.height) || 0;
+  ta.style.height = 'auto';
+  const need = Math.max(34, ta.scrollHeight + 2);
+  ta.style.height = Math.max(need, cur) + 'px';
+}
+
+/* ---------------------------------------------------------------- 常用表述弹层 */
+let POP = null;
+let POP_DOC = null;
+
+function closePop() {
+  if (POP) { POP.remove(); POP = null; }
+  if (POP_DOC) { document.removeEventListener('click', POP_DOC); POP_DOC = null; }
+}
+
+/* 每次打开都向后台重新取一次：在管理页删改过之后，浮层里的列表必须跟着变，
+   不能只靠内存里的 PHRASES 快照。 */
+async function openPhraseMenu(anchor, cat, onPick) {
+  closePop();
+  if (!anchor.isConnected) return;
+  const div = document.createElement('div');
+  div.className = 'p-pop';
+  div._anchor = anchor;
+  document.getElementById('popHost').appendChild(div);
+  POP = div;
+  placePop(div, anchor);
+  await fillPhraseMenu(div, cat, onPick, 0);
+
+  POP_DOC = e => {
+    if (!div.isConnected) return;
+    if (!div.contains(e.target) && !e.target.closest('.th-ph')) closePop();
+  };
+  setTimeout(() => { if (POP === div) document.addEventListener('click', POP_DOC); }, 0);
+}
+
+function placePop(div, anchor) {
+  const r = anchor.getBoundingClientRect();
+  const w = 380;
+  div.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 12)) + 'px';
+  const h = Math.min(360, div.offsetHeight || 300);
+  const below = r.bottom + 6;
+  div.style.top = (below + h > window.innerHeight - 8
+    ? Math.max(8, r.top - h - 6) : below) + 'px';
+}
+
+async function fillPhraseMenu(div, cat, onPick, newId) {
+  const res = await call('phrases', cat);
+  const items = (res && res.ok && res.items) || PHRASES[cat] || [];
+  PHRASES[cat] = items;
+  // 刚新增的那条排到最前，用户不用在长列表里翻到底去找
+  const ordered = newId ? items.slice().sort((a, b) => (b.id === newId) - (a.id === newId)) : items;
+  div.dataset.cat = cat;
+  div.innerHTML =
+    '<div class="pp-head"><b>' + esc(CAT_LABEL[cat] || cat) + '</b>' +
+    '<a data-act="manage">管理表述</a></div>' +
+    '<div class="pp-list">' + (ordered.map((p, i) =>
+      '<div class="pp-item' + (p.id === newId ? ' fresh' : '') + '" data-i="' + i + '">' +
+      esc(p.text) + (p.id === newId ? '<em>新增</em>' : '') + '</div>').join('')
+      || '<div class="muted" style="padding:10px 12px">这一类还没有表述，在下面直接添加一条</div>') +
+    '</div>' +
+    '<div class="pp-foot">' +
+    '<textarea rows="1" data-act="new" placeholder="新增一条' + esc(CAT_LABEL[cat] || '') + '表述…"></textarea>' +
+    '<button class="btn sm primary" data-act="add">添加</button></div>';
+
+  const ta = div.querySelector('[data-act="new"]');
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 72) + 'px'; };
+  ta.addEventListener('input', grow);
+
+  if (!div._bound) {
+    div._bound = '1';
+    div.addEventListener('click', async e => {
+      const cat2 = div.dataset.cat;
+      if (e.target.closest('[data-act="manage"]')) {
+        closePop(); openManager(cat2); return;
+      }
+      if (e.target.closest('[data-act="add"]')) {
+        const box = div.querySelector('[data-act="new"]');
+        const txt = (box.value || '').trim();
+        if (!txt) { box.focus(); return; }
+        const r = await call('phrase_save', 0, cat2, txt);
+        if (!r.ok) return toast(r.error || '添加失败', 'error');
+        PHRASES[cat2] = (r.items || PHRASES[cat2]);
+        refreshAllChips();
+        await fillPhraseMenu(div, cat2, onPick, r.id);
+        div.querySelector('[data-act="new"]').focus();
+        toast('已添加，点一下即可插入', 'ok');
+        return;
+      }
+      const it = e.target.closest('.pp-item');
+      if (!it) return;
+      const p = (PHRASES[cat2] || [])[Number(it.dataset.i)];
+      if (!p) return;
+      onPick(p.text);
+      if (p.id) call('use_phrase', p.id);
+      closePop();
+    });
+  }
+  requestAnimationFrame(() => {
+    if (div.isConnected && div._anchor) placePop(div, div._anchor);
+  });
+}
+
+/* ---------------------------------------------------------------- 表述管理 */
+let MG_CAT = 'cause';
+function openManager(cat) {
+  closePop();
+  MG_CAT = cat || 'cause';
+  document.getElementById('phMask').style.display = '';
+  renderManager();
+}
+
+function closeManager() {
+  const m = document.getElementById('phMask');
+  m.style.display = 'none';
+  m.innerHTML = '';
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const mask = document.getElementById('phMask');
+  if (mask && mask.style.display !== 'none') { closeManager(); return; }
+  closePop();
+});
+
+async function renderManager(flashId) {
+  const mask = document.getElementById('phMask');
+  const list = await call('phrases', MG_CAT);
+  const items = (list && list.items) || [];
+  PHRASES[MG_CAT] = items;
+  mask.innerHTML =
+    '<div class="modal wide">' +
+    '<div class="modal-hd"><div class="modal-t">常用表述管理</div>' +
+    '<button class="modal-x" data-x="0" title="关闭">×</button></div>' +
+    '<div class="ph-tabs">' + Object.keys(CAT_LABEL).map(k =>
+      '<button class="ph-tab' + (k === MG_CAT ? ' on' : '') + '" data-cat="' + k + '">' +
+      esc(CAT_LABEL[k]) + ' <i>' + ((PHRASES[k] || []).length || '') + '</i></button>').join('') + '</div>' +
+    '<div class="note" style="margin:2px 0 10px">表述保存在本机，报告里点常用表述即可插入；删除只影响以后的选择，已写进报告的文字不受影响。</div>' +
+    '<div class="ph-list">' + (items.map(p =>
+      '<div class="ph-item' + (p.id === flashId ? ' fresh' : '') + '" data-id="' + p.id + '">' +
+      '<textarea rows="1">' + esc(p.text) + '</textarea>' +
+      '<button class="btn sm" data-act="save">保存</button>' +
+      '<button class="btn sm ghost" data-act="del">删除</button>' +
+      '<span class="muted" style="font-size:11px;white-space:nowrap">用 ' + (p.use_count || 0) + ' 次</span>' +
+      '</div>').join('') || '<div class="muted" style="padding:10px">这一类还没有表述</div>') +
+    '</div>' +
+    '<div class="ph-add"><textarea id="phNew" rows="2" placeholder="新增一条' + esc(CAT_LABEL[MG_CAT]) + '表述…"></textarea>' +
+    '<button class="btn primary" id="phAdd">添加</button></div>' +
+    '<div class="modal-a"><button class="btn" data-act="close">关闭</button></div>' +
+    '</div>';
+
+  // 关闭：右上角 ×、底部按钮、点遮罩、Esc，四条路都要通
+  mask.querySelectorAll('[data-x], [data-act="close"]').forEach(b => { b.onclick = closeManager; });
+  mask.querySelectorAll('.ph-tab').forEach(b => {
+    b.onclick = () => { MG_CAT = b.dataset.cat; renderManager(); };
+  });
+  mask.querySelectorAll('.ph-item').forEach(row => {
+    const id = Number(row.dataset.id);
+    const ta = row.querySelector('textarea');
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight + 2, 120) + 'px';
+    ta.addEventListener('input', () => {
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(ta.scrollHeight + 2, 120) + 'px';
+    });
+    row.querySelector('[data-act="save"]').onclick = async () => {
+      const r = await call('phrase_save', id, MG_CAT, ta.value.trim());
+      if (!r.ok) return toast(r.error, 'error');
+      toast('已保存', 'ok');
+      PHRASES[MG_CAT] = r.items;
+      refreshAllChips();
+      renderManager(id);
+    };
+    row.querySelector('[data-act="del"]').onclick = async () => {
+      if (!await confirmBox('删除这条表述？', '删除')) return;
+      const r = await call('phrase_delete', id, MG_CAT);
+      if (r.ok) { PHRASES[MG_CAT] = r.items; refreshAllChips(); renderManager(); }
+    };
+  });
+  document.getElementById('phAdd').onclick = async () => {
+    const ta = document.getElementById('phNew');
+    const txt = (ta.value || '').trim();
+    if (!txt) return ta.focus();
+    const r = await call('phrase_save', 0, MG_CAT, txt);
+    if (!r.ok) return toast(r.error, 'error');
+    PHRASES[MG_CAT] = r.items;
+    refreshAllChips();
+    await renderManager(r.id);
+    toast('已添加', 'ok');
+  };
+  mask.onclick = e => { if (e.target === mask) closeManager(); };
+
+  // 新增/保存后把那一行滚进视野，否则排在列表末尾会以为没加上
+  if (flashId) {
+    const el = mask.querySelector('.ph-item[data-id="' + flashId + '"]');
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' });
+      const ta2 = el.querySelector('textarea');
+      if (ta2) { ta2.focus(); ta2.setSelectionRange(ta2.value.length, ta2.value.length); }
+      setTimeout(() => el.classList.remove('fresh'), 1600);
+    }
+  }
+}
+
+function autoHeight(len) {
+  return len < 120 ? 60 : (len < 400 ? 140 : 320);
+}
+
+function sizeTa(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = (ta.scrollHeight + 6) + 'px';
+}
+
+/* 常用语严格插在光标处：不换行、不跳行尾、不劈句。
+   只有前后紧贴文字时补一个空格，避免和相邻汉字糊成一片。
+   从未点进过这个文本框（没有可信插入点）时，退化为追加到末尾。 */
+function insertAtCaret(ta, text) {
+  text = (text || '').trim();
+  if (!text) return;
+  const v = ta.value;
+  let s = ta.dataset.touched ? ta.selectionStart : v.length;
+  let e = ta.dataset.touched ? ta.selectionEnd : v.length;
+  if (s == null || s < 0) s = v.length;
+  if (e == null || e < s) e = s;
+
+  const before = v.slice(0, s);
+  const after = v.slice(e);
+  const pad1 = before && !/[\s\n（(、，,。；;：:【\[「"”]$/.test(before) ? ' ' : '';
+  const pad2 = after && !/^[\s\n）)、，,。；;：:】\]」"“]/.test(after) ? ' ' : '';
+
+  ta.value = before + pad1 + text + pad2 + after;
+  const pos = (before + pad1 + text).length;
+  ta.focus();
+  ta.dataset.touched = '1';
+  try { ta.setSelectionRange(pos, pos); } catch (err) { /* 老内核忽略 */ }
+}
+
+async function saveBlock(bid, bodyText, st) {
+  const r = await call('save_block', bid, bodyText, null);
+  if (!r.ok) {
+    st.textContent = '保存失败';
+    st.style.color = 'var(--red)';
+    return;
+  }
+  st.textContent = '已保存 ' + (r.at || '');
+  st.style.color = 'var(--green)';
+}
+</script>
+</body>
+</html>
