@@ -1,0 +1,11 @@
+# 检验科室内质控月报工具（开源版）运行依赖
+# 版本与开发机 V1.00 实际使用版本一致；需 Python 3.11 或以上。
+# 安装命令：python -m pip install -r requirements.txt
+
+python-docx==1.2.0
+openpyxl==3.1.5
+numpy==2.5.4
+pandas==3.1.0
+matplotlib==3.11.2
+Pillow==13.0.0
+pywebview==6.2.1
