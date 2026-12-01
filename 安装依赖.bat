@@ -6,14 +6,14 @@ title 检验科室内质控月报 - 安装运行环境 V1.00
 where python >nul 2>&1
 if errorlevel 1 (
     echo 未检测到 Python。
-    echo 请先安装 Python 3.11 或更高版本，并在安装时勾选“加入 PATH”。
+    echo 请先安装 Python 3.12 或更高版本，并在安装时勾选“加入 PATH”。
     pause
     exit /b 1
 )
 
-python -c "import sys; exit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+python -c "import sys; exit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>&1
 if errorlevel 1 (
-    echo 当前 Python 版本低于 3.11，请升级后重试。
+    echo 当前 Python 版本低于 3.12，请升级后重试。
     pause
     exit /b 1
 )
