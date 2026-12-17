@@ -34,6 +34,8 @@ datas = [('ui', 'ui')]
 binaries = []
 hiddenimports = [
     'openpyxl', 'openpyxl.cell._writer', 'openpyxl.drawing.image',
+    # .xls（Excel 97-2003）走 xlrd；pandas 是运行时按需 import，静态分析看不到
+    'xlrd', 'core.bookread',
     'core.template', 'core.advice',
     'shell', 'shell.httpd', 'shell.browser',
     # 首启解压随包浏览器分卷用（qc_web.py 里是函数内 import，这里显式兜一手）

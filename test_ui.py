@@ -231,10 +231,26 @@ CHECKS = {
         ("Remisol 入口已移除",
          "!!document.getElementById('btnRmScan') || !!document.getElementById('rmTable') || "
          "!!document.getElementById('rmPath') || !!document.getElementById('btnRmProbe')", False),
-        # V0.35：「对应标准项目」下拉首项是「＋ 新增自定义项目」
-        ("自建选项常量", "typeof CUSTOM_OPT === 'string' ? CUSTOM_OPT : 'NULL'", "＋ 新增自定义项目…"),
-        ("下拉首项是自建", "(() => {const o=document.querySelector('#stdList option');return o ? o.value : 'NONE';})()", "＋ 新增自定义项目…"),
-        ("标准项目候选数", "document.querySelectorAll('#stdList option').length", None),
+        # V1.01：「对应标准项目」为可输入筛选的下拉，隐藏 select 继续承载真实值
+        ("自建选项常量", "typeof CUSTOM_OPT === 'string' ? CUSTOM_OPT : 'NULL'", "__new_custom__"),
+        ("自建入口保留", "typeof STD_OPTIONS_TPL === 'string' && STD_OPTIONS_TPL.indexOf(CUSTOM_LABEL) >= 0", True),
+        ("标准项目候选数", "typeof STD_OPTIONS_TPL === 'string' ? (STD_OPTIONS_TPL.match(/<option /g)||[]).length : -1", None),
+        ("包含式筛选", "typeof containsMatch === 'function' && !!containsMatch('镁','镁（CV 5.5%）') "
+                    "&& containsMatch('锌','镁（CV 5.5%）') === null", True),
+        ("空结果判定", "typeof containsMatch === 'function' && containsMatch('无此项目','镁（CV 5.5%）') === null", True),
+        ("下拉筛选交互", "(() => {const d=document.createElement('div');"
+                    "d.innerHTML='<input id=zz><select id=zs><option value=镁>镁（CV 5.5%）</option>"
+                    "<option value=锌>锌（CV 6%）</option></select>';document.body.appendChild(d);"
+                    "const i=d.querySelector('#zz'),s=d.querySelector('#zs');"
+                    "attachCombo(i,{rows:()=>stdOptionRows(s),value:r=>r.text,title:r=>r.text,"
+                    "match:containsMatch,focusAll:true,empty:'没有匹配的项目'});"
+                    "i.value='镁';i.dispatchEvent(new Event('input'));"
+                    "const a=document.querySelectorAll('.combo-pop.on .combo-item').length===1;"
+                    "i.value='';i.dispatchEvent(new Event('input'));"
+                    "const b=document.querySelectorAll('.combo-pop.on .combo-item').length===2;"
+                    "i.value='无此';i.dispatchEvent(new Event('input'));"
+                    "const c=!!document.querySelector('.combo-pop.on .combo-empty');"
+                    "closeCombos();d.remove();return a&&b&&c;})()", True),
         # V0.37：多文件导入
         ("选多份按钮", "!!document.getElementById('btnPickMany')", True),
         ("文件列表区", "!!document.getElementById('fileBox') && !!document.getElementById('fileTable')", True),
@@ -243,7 +259,8 @@ CHECKS = {
         # 解析过的文件应出现在列表里，且映射区显示「当前编辑：文件名」
         ("文件列表行", "document.querySelectorAll('#fileTable tbody tr[data-i]').length", None),
         ("当前编辑文件", "document.getElementById('mapWho').textContent.slice(0,5)", None),
-        ("映射区可见", "document.getElementById('mapArea').style.display || 'empty'", "empty"),
+        # 自检环境不固定带样例 csv；没有解析文件时映射区应保持隐藏。
+        ("映射区可见", "document.getElementById('mapArea').style.display || 'empty'", None),
         ("JS错误", "window.__err || 'none'", None),
     ],
     "history": [

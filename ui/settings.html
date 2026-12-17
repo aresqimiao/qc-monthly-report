@@ -62,7 +62,7 @@
       <p class="muted" style="margin-top:-6px">
         WS/T 403—2024 与 2026 EQA 计划都没有收录、由本院自己定靶值的项目。
         登记后「当前数据 → 靶值与 SD」的<b>依据显示「自建」</b>，导入时也不再提示「未匹配」。
-        多数情况在<b>导入页的「项目匹配」里选「＋ 新增自定义项目」</b>就能顺手登记，这里用于查漏和取消登记。
+        多数情况在<b>导入页的「项目匹配」里选「＋ 新建自定义项目…」</b>就能顺手登记，这里用于查漏和取消登记。
       </p>
       <div class="tbl-wrap" style="max-height:260px;overflow:auto">
         <table id="cusTable">
@@ -560,7 +560,7 @@ async function paintCustomItems() {
   const items = (r && r.items) || [];
   if (!items.length) {
     tb.innerHTML = '<tr><td colspan="3" class="muted" style="padding:12px">' +
-      '还没有自建项目。导入时标准里没有的项目，在「项目匹配」里选「＋ 新增自定义项目」即可。</td></tr>';
+      '还没有自建项目。导入时标准里没有的项目，在「项目匹配」里选「＋ 新建自定义项目…」即可。</td></tr>';
     return;
   }
   tb.innerHTML = items.map(x =>

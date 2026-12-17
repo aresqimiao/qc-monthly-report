@@ -362,11 +362,17 @@ async function _pickViaHttp(name, kind) {
 
 /* 关窗口时通知服务退出。页面之间跳转也会触发 beforeunload，
    服务端把它当「疑似关闭」：之后任何请求都会撤销标记，宽限期到了还要
-   确认浏览器进程是否还在，所以正常跳转不会把服务带走。 */
+   确认浏览器进程是否还在，所以正常跳转不会把服务带走。
+
+   V1.01 修正：随包 Chromium 109 在 --app 窗口关闭时 beforeunload 偶发不触发，
+   补 pagehide 覆盖这条路径；beacon 带非空 body，避免个别版本把空请求丢掉。
+   这条通知只是「快速通道」，服务端另有浏览器进程探测兜底，不依赖它一定送达。 */
 if (_HTTP) {
-  window.addEventListener('beforeunload', () => {
-    try { navigator.sendBeacon('/api/bye', ''); } catch (e) { /* 忽略 */ }
-  });
+  const _bye = () => {
+    try { navigator.sendBeacon('/api/bye', '1'); } catch (e) { /* 忽略 */ }
+  };
+  window.addEventListener('beforeunload', _bye);
+  window.addEventListener('pagehide', _bye);
   /* 从 bfcache 恢复的页面一个网络请求都不会发，补一次保活把标记清掉 */
   window.addEventListener('pageshow', (e) => {
     if (!e.persisted) return;
@@ -831,6 +837,9 @@ function attachCombo(input, opts) {
   const valOf = opts.value || (r => r);
   const titleOf = opts.title || (r => r);
   const subOf = opts.sub || (() => '');
+  // 默认沿用子序列匹配（适合代码检索）；项目匹配页传入 containsOnly 的匹配函数，
+  // 严格按「名称包含关键词」筛选，避免把不相干项目混进候选。
+  const matchOf = opts.match || _fuzzy;
 
   function hide() {
     if (!state.open) return;
@@ -880,8 +889,9 @@ function attachCombo(input, opts) {
     if (act) act.scrollIntoView({ block: 'nearest' });
   }
 
-  function filter() {
-    const q = _normTxt(input.value);
+  function filter(query) {
+    // query 为 null/undefined 时按输入框当前文字筛选；focusAll 传空串可在聚焦时展示全量候选。
+    const q = _normTxt(query == null ? input.value : query);
     const max = opts.max || 80;
     const scored = [];
     state.rows.forEach((row, idx) => {
@@ -889,9 +899,9 @@ function attachCombo(input, opts) {
       const value = String(valOf(row) || '');
       const sub = String(subOf(row) || '');
       // 名称和代码都可能被搜到，取分数高的那个
-      const a = _fuzzy(q, value);
-      const b = _fuzzy(q, title);
-      const c = _fuzzy(q, sub);
+      const a = matchOf(q, value);
+      const b = matchOf(q, title);
+      const c = matchOf(q, sub);
       const best =       [a, b, c].filter(Boolean).sort((x, y) => y.score - x.score)[0];
       if (!q || best) {
         scored.push({
@@ -909,10 +919,10 @@ function attachCombo(input, opts) {
     state.active = state.shown.length ? 0 : -1;
   }
 
-  function show() {
+  function show(query) {
     closeCombos(pop);
     state.rows = [].concat(getRows() || []);
-    filter();
+    filter(query);
     state.open = true;
     pop.classList.add('on');
     paint();
@@ -935,8 +945,9 @@ function attachCombo(input, opts) {
     pick(Number(item.dataset.i));
   });
 
-  input.addEventListener('focus', () => { if (!opts.disabled) show(); });
-  input.addEventListener('click', () => { if (!state.open) show(); });
+  const focusQuery = opts.focusAll ? '' : undefined;
+  input.addEventListener('focus', () => { if (!opts.disabled) show(focusQuery); });
+  input.addEventListener('click', () => { if (!state.open) show(focusQuery); });
   input.addEventListener('input', () => {
     show();
     // 输满一个已有的代码，顺手把联动字段带出来
@@ -949,7 +960,7 @@ function attachCombo(input, opts) {
   input.addEventListener('blur', () => setTimeout(hide, 130));
   input.addEventListener('keydown', e => {
     if (!state.open) {
-      if (e.key === 'ArrowDown' && !opts.disabled) { show(); e.preventDefault(); }
+      if (e.key === 'ArrowDown' && !opts.disabled) { show(focusQuery); e.preventDefault(); }
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

@@ -67,21 +67,34 @@ def _register_lots(c, rows: list[dict]):
             rg_lots.setdefault(k, []).append(r["d"])
     ts = now()
 
+    def pick(match: dict, field: str) -> str:
+        """从行里取某个匹配条件下的附属信息（效期、质控品名称、试剂厂家）。"""
+        for r in rows:
+            if r.get(field) and all((r.get(k) or "") == v for k, v in match.items()):
+                return str(r[field]).strip()
+        return ""
+
     for (inst, level, lot), dates in qc_lots.items():
         ds = [d for d in dates if d]
         lo, hi = (min(ds), max(ds)) if ds else (None, None)
+        key = {"instrument": inst, "level": level, "lot": lot}
+        expire = pick(key, "lot_expire")
+        qname = pick(key, "qc_name")
         row = c.execute("SELECT id,start_d,end_d FROM qc_lot WHERE instrument=? AND level=? AND lot=?",
                         (inst, level, lot)).fetchone()
         if row:
             c.execute(
-                "UPDATE qc_lot SET start_d=?,end_d=?,updated_at=? WHERE id=?",
+                "UPDATE qc_lot SET start_d=?,end_d=?,"
+                " name=COALESCE(NULLIF(?,''),name), expire_d=COALESCE(NULLIF(?,''),expire_d),"
+                " updated_at=? WHERE id=?",
                 (min(filter(None, [row["start_d"], lo]), default=lo),
-                 max(filter(None, [row["end_d"], hi]), default=hi), ts, row["id"]))
+                 max(filter(None, [row["end_d"], hi]), default=hi), qname, expire, ts, row["id"]))
             lid = row["id"]
         else:
             cur = c.execute(
-                "INSERT INTO qc_lot(instrument,level,lot,start_d,end_d,src,created_at,updated_at)"
-                " VALUES(?,?,?,?,?,'import',?,?)", (inst, level, lot, lo, hi, ts, ts))
+                "INSERT INTO qc_lot(instrument,level,lot,name,start_d,end_d,expire_d,src,created_at,updated_at)"
+                " VALUES(?,?,?,?,?,?,?,'import',?,?)",
+                (inst, level, lot, qname or None, lo, hi, expire or None, ts, ts))
             lid = cur.lastrowid
         # 把这一批号在数据里出现过的项目建成明细，只有名字没有靶值，用户点开就能直接填。
         # 已存在的批号也要走这一步：同一瓶质控品后来加了新项目（或换了以名称为主键的导入），
@@ -101,19 +114,25 @@ def _register_lots(c, rows: list[dict]):
                      if (r.get("instrument") or "") == inst and (r.get("item_code") or "") == code), "")
         ds = [d for d in dates if d]
         lo, hi = (min(ds), max(ds)) if ds else (None, None)
+        key = {"instrument": inst, "item_code": code, "reagent_lot": lot}
+        expire = pick(key, "reagent_expire")
+        vendor = pick(key, "reagent_vendor")
         row = c.execute(
             "SELECT id,start_d,end_d FROM lot_info WHERE kind='reagent' AND instrument=?"
             " AND item_code=? AND lot=?", (inst, code, lot)).fetchone()
         if row:
             c.execute(
-                "UPDATE lot_info SET start_d=?,end_d=?,updated_at=? WHERE id=?",
+                "UPDATE lot_info SET start_d=?,end_d=?,"
+                " expire_d=COALESCE(NULLIF(?,''),expire_d), vendor=COALESCE(NULLIF(?,''),vendor),"
+                " updated_at=? WHERE id=?",
                 (min(filter(None, [row["start_d"], lo]), default=lo),
-                 max(filter(None, [row["end_d"], hi]), default=hi), ts, row["id"]))
+                 max(filter(None, [row["end_d"], hi]), default=hi), expire, vendor, ts, row["id"]))
         else:
             c.execute(
                 "INSERT INTO lot_info(kind,instrument,item_code,item_name,level,lot,start_d,end_d,"
-                "src,created_at,updated_at) VALUES('reagent',?,?,?,?,?,?,?,'import',?,?)",
-                (inst, code, name or "", level, lot, lo, hi, ts, ts))
+                "expire_d,vendor,src,created_at,updated_at)"
+                " VALUES('reagent',?,?,?,?,?,?,?,?,?,'import',?,?)",
+                (inst, code, name or "", level, lot, lo, hi, expire or None, vendor or None, ts, ts))
 
 
 def _log_import(c, dsid: int, file: str, rows: list[dict], note: str):

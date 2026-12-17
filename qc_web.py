@@ -20,6 +20,7 @@ import os
 import re
 import socket
 import sys
+import threading
 import traceback
 import urllib.request
 
@@ -263,6 +264,24 @@ def _ensure_browser(app_dir: str, force: bool = False) -> None:
                "详细信息见 data\\error.log。", APP_TITLE, 0x10)
 
 
+def _on_browser_exit(proc, srv) -> None:
+    """浏览器主进程退出（关窗）即收掉本地服务。
+
+    Popen.wait() 持有进程句柄，等的是当初启动的那个进程；即使 Windows 复用了
+    pid，也不会像「按 pid 轮询」那样把别的进程当成浏览器。前端 beacon 只是
+    快速通道，这条才是关窗退出的主路径。
+    """
+    try:
+        proc.wait()
+    except Exception:
+        pass
+    try:
+        log("浏览器主进程已退出，服务随之停止")
+        srv.shutdown()
+    except Exception:
+        pass
+
+
 def _ping(port: int) -> bool:
     """判断端口上跑的是不是本工具的实例，避免把别的程序当自己人。"""
     if not port:
@@ -373,10 +392,16 @@ def run() -> int:
                                    max(660, min(960, int(sh * 0.88))))
         # 浏览器是先起服务、后开窗，所以 pid 只能回填给服务端
         srv.browser_pid = int(info.get("pid") or 0)
+        srv.pid_seen_alive = bool(srv.browser_pid)
         log("浏览器：%s %s pid=%s" % (info.get("mode"), info.get("exe") or "(系统默认)",
                                     srv.browser_pid))
         if info.get("mode") == "default-browser":
             log("未找到 Chrome/Edge，已交给系统默认浏览器；建议放置便携版到 browser\\ 目录")
+        # V1.01：持有浏览器进程句柄，关窗即收服务，不依赖前端通知是否送达。
+        # 走系统默认浏览器时拿不到 proc，此时由 httpd 的进程探测/闲置兜底负责。
+        if info.get("proc") is not None and not keep:
+            threading.Thread(target=_on_browser_exit, args=(info["proc"], srv),
+                             daemon=True, name="qc-browser-wait").start()
 
     try:
         srv.serve_thread.join()

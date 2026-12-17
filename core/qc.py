@@ -95,6 +95,9 @@ def build_analysis(rows, targets, ruleset=None):
                 mean, sd, src = st["mean"], st["sd"], "month"
             meta[(level, lot)] = {
                 "st": st, "mean": mean, "sd": sd, "src": src,
+                # 靶值行里存的 CV 要一并带进来，判定时才认得出「本院自定 CV」；
+                # 早先漏了这个键，导致页面上改了 CV、报告里仍按 WS/T 的 5.5% 判。
+                "cv": _f(tgt.get("cv")),
                 "name": prs[0].get("item_name") or code,
                 "unit": prs[0].get("unit") or "",
                 "group": prs[0].get("group_name") or "",
@@ -154,9 +157,20 @@ def build_analysis(rows, targets, ruleset=None):
             # 实验室自己设了靶值/SD（src=manual）就尊重他设的 CV——他可能按历史累积
             # 或更严的生物学变异定了目标；导入推算的靶值不算，否则"自己比自己"永远达标。
             own_cv = _f(m.get("cv"))
+            if own_cv is None and m.get("src") == "manual":
+                # 老数据或别的入口只存了 mean/sd，没写 cv：按 SD÷靶值补算一次。
+                mm, sdv = _f(m.get("mean")), _f(m.get("sd"))
+                if mm and sdv:
+                    own_cv = round(sdv / mm * 100.0, 3)
             cv_own = bool(m.get("src") == "manual" and own_cv and own_cv > 0)
+            # 与规范值一致就不算自建：页面上两种情况显示的数字本来就一样，
+            # 这里退回规范口径，免得「依据」写自建、页面却写 WS/T。
+            if cv_own and spec["cv"] and abs(own_cv - float(spec["cv"])) <= max(0.1, float(spec["cv"]) * 0.02):
+                cv_own = False
             if cv_own:
-                tcv = round(own_cv, 1)
+                # 自定 CV 保留两位（页面上写 1.21% 报告里也写 1.21），
+                # 规范值本身是一位小数，不受影响。
+                tcv = round(own_cv, 2)
             rg = sorted({p["reagent_lot"] for p in pts if p["reagent_lot"]})
             items.append({
                 "instrument": inst, "group_name": m["group"], "item_code": code,

@@ -180,6 +180,8 @@ class QCServer(ThreadingHTTPServer):
         self._active_lock = threading.Lock()
         # 浏览器主进程 pid：bye 到期时用它区分「真关窗」和「页面跳转」
         self.browser_pid = int(browser_pid or 0)
+        # 该 pid 曾确认存活。启动瞬间 pid 可能尚未就绪，不能凭一次查询失败判关窗。
+        self.pid_seen_alive = False
 
     def touch(self) -> None:
         self.last_seen = time.time()
@@ -428,14 +430,19 @@ CLOSING_MAX = 180.0
 def _watchdog(srv: QCServer, idle_exit: float = 4 * 3600, close_grace: float = 15.0) -> None:
     """看门狗：浏览器真关了就把自己收掉，闲着太久也收掉。
 
-    页面之间跳转同样会触发 beforeunload → /api/bye，所以收到 bye 只算「疑似关闭」：
+    关窗通知（beforeunload/pagehide → /api/bye）只算快速通道，不是唯一依据。
+    旧实现把退出完全挂在这条一次性通知上，实测有两种失效：
+      · 随包 Chromium 109 关闭 --app 窗口时通知偶发丢失；
+      · 通知到达后，只要再有任何一个请求进来 touch() 就把标记擦掉，
+        而浏览器随后退出时不会再发第二次通知 —— 服务永久驻留，占住 data 与 exe。
 
-    1. 之后只要有任何一个请求进来，`touch()` 就会把标记清掉，不算数；
-    2. 宽限期到了再确认一次浏览器进程还在不在，还在就当跳转处理；
-    3. 进程没了（或拿不到 pid 且确实静默）才真退。
+    现在按三层判定：
+      1. 主动探测浏览器进程：曾确认存活、现在查不到 → 窗口已关，直接收服务；
+      2. bye 快速通道：宽限期到、浏览器进程已不在 → 收服务；
+      3. 拿不到 pid（走了系统默认浏览器）时，才退回闲置超时。
 
-    V0.42 最初的实现漏了第 1 步，标记一旦写上去就再也擦不掉，
-    页面跳转之后只要静默 8 秒服务就自杀 —— 设置页要慢慢改，所以最先暴露。
+    页面跳转不会误退：跳转期间浏览器进程始终存活，第 1 条不成立；
+    新页面的请求也会 touch() 撤销第 2 条的标记。
     """
     if srv.keep_alive:
         return
@@ -445,20 +452,31 @@ def _watchdog(srv: QCServer, idle_exit: float = 4 * 3600, close_grace: float = 1
             # 有请求正在处理（月报 Word/Excel 可能跑几十秒），这时候退会打断它
             continue
         now = time.time()
-        if now - srv.last_seen > idle_exit:
+        pid = srv.browser_pid
+        # 1) 不依赖通知的进程探测。pid_seen_alive 防止启动瞬间 pid 尚未就绪时误判。
+        if pid:
+            alive = _pid_alive(pid)
+            if alive:
+                srv.pid_seen_alive = True
+            elif srv.pid_seen_alive:
+                _log("浏览器进程已退出（pid=%d），服务退出" % pid)
+                srv.shutdown()
+                return
+        # 2) bye 快速通道。
+        if srv.closing_at:
+            waited = now - srv.closing_at
+            if pid and waited < CLOSING_MAX and _pid_alive(pid):
+                srv.closing_at = 0.0
+                _log("收到退出通知，但浏览器进程仍在运行（pid=%d），按页面跳转处理，继续服务"
+                     % pid)
+                continue
+            if waited > close_grace:
+                _log("浏览器已关闭，服务退出")
+                srv.shutdown()
+                return
+        # 3) 没有浏览器 pid 可用时，才靠闲置超时兜底。
+        if not pid and now - srv.last_seen > idle_exit:
             _log("闲置超时，服务退出")
-            srv.shutdown()
-            return
-        if not srv.closing_at:
-            continue
-        waited = now - srv.closing_at
-        if srv.browser_pid and waited < CLOSING_MAX and _pid_alive(srv.browser_pid):
-            srv.closing_at = 0.0
-            _log("收到退出通知，但浏览器进程仍在运行（pid=%d），按页面跳转处理，继续服务"
-                 % srv.browser_pid)
-            continue
-        if waited > close_grace:
-            _log("浏览器已关闭，服务退出")
             srv.shutdown()
             return
 

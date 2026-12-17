@@ -108,9 +108,10 @@
           </div>
           <div class="note" style="margin:0 0 8px;font-size:12px">
             程序按「项目名称」区分项目，并自动对照 WS/T 403—2024 与 2026 EQA 计划取目标 CV。
-            没对上的项目，可以从下拉里选一个最接近的标准项目（以后同一个叫法自动套用）；
-            标准里确实没有的（如本院新开展的项目），选<b>「＋ 新增自定义项目」</b>登记为自建，
-            依据写「自建」，靶值/SD 由本院自己定。多份文件的项目在这里<b>合并显示</b>。
+            没对上的项目，在「对应标准项目」里输入关键词筛选后选一个最接近的标准项目，或选「设置 → 自建项目」里已经登记过的名称
+            （以后同一个叫法自动套用）；标准里确实没有的（如本院新开展的项目），选<b>「＋ 新建自定义项目…」</b>
+            登记为自建，依据写「自建」，靶值/SD 由本院自己定。这里登记的自建项目与设置页<b>共用同一份清单</b>。
+            多份文件的项目在这里<b>合并显示</b>。
           </div>
           <div class="tbl-wrap" style="max-height:300px;overflow:auto">
             <table id="matchTable">
@@ -123,7 +124,6 @@
               <tbody></tbody>
             </table>
           </div>
-          <datalist id="stdList"></datalist>
         </div>
 
         <div style="display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin:16px 0">
@@ -184,7 +184,7 @@
       <div class="note">
         优先顺序：① LIS 质控模块的「质控数据月报表 / 失控记录表」导出；
         ② 中间件（如 Roche unity、Siemens CentraLink）的 Excel 导出；③ 仪器 QC 界面导出。<br>
-        导出后另存为 <b>.xlsx / .csv</b> 即可导入，列名不一致也没关系，导入时会让你手工对应。
+        导出后另存为 <b>.xlsx / .xls / .csv</b> 即可导入，列名不一致也没关系，导入时会让你手工对应。
         能拿到<b>质控品批号</b>与<b>设定靶值 / 设定 SD</b> 最好——没有靶值也能导入，
         只是程序会按本批数据推算暂定靶值，报告里会注明，审核时需要说明这一点。
       </div>
@@ -413,16 +413,71 @@ function renderPreview(pv) {
    程序按项目名称区分项目，这里显示每个名称能不能对上 WS/T 403 或 EQA 计划。
    对不上的可以手工指定一次，存成映射，下次同源的名称自动套用。 */
 let STD_NAMES = [];
-const CUSTOM_OPT = '＋ 新增自定义项目…';
+let STD_OPTIONS_TPL = '';
+const CUSTOM_OPT = '__new_custom__';       // 下拉值用固定哨兵，显示名不会跟项目重名
+const CUSTOM_LABEL = '＋ 新建自定义项目…';
 
+// 项目候选按「名称包含关键词」筛选。空格分隔的多个词需同时出现，写法与既有搜索框一致。
+// 返回结构对齐 common.js 的 _fuzzy，便于复用同一套下拉渲染与键盘操作。
+function containsMatch(query, text) {
+  if (!query) return { score: 0, pos: -1, cont: false };
+  const t = _normTxt(text);
+  if (!t) return null;
+  const parts = _normTxt(query).split(' ').filter(Boolean);
+  if (!parts.length) return { score: 0, pos: -1, cont: false };
+  let first = -1;
+  for (const p of parts) {
+    const at = t.indexOf(p);
+    if (at < 0) return null;
+    if (first < 0 || at < first) first = at;
+  }
+  return { score: 100 - Math.min(first, 40), pos: first, cont: true };
+}
+
+function stdOptionRows(sel) {
+  return Array.from(sel.options).map(o => ({
+    value: o.value,
+    text: o.textContent || o.value,
+  }));
+}
+
+function selectedStdText(sel) {
+  const o = Array.from(sel.options).find(x => x.value === sel.value);
+  return o ? (o.textContent || o.value) : sel.value;
+}
+
+// 候选项在隐藏的 <select> 中保持原有分组与取值，界面用可输入的下拉承载关键词筛选。
+// 这样映射保存仍只读取 select.value，不改动后端接口、提交参数与校验规则。
 async function loadStd() {
-  if (STD_NAMES.length) return;
-  const r = await call('std_items');
-  STD_NAMES = (r.items || []).map(x => x.name);
-  // 自建项放在最前面：它要一眼看见，否则用户找不到入口又去选一个不相干的标准项目
-  document.getElementById('stdList').innerHTML =
-    '<option value="' + esc(CUSTOM_OPT) + '"></option>' +
-    STD_NAMES.map(n => '<option value="' + esc(n) + '"></option>').join('');
+  const [r, cu] = await Promise.all([call('std_items'), call('custom_items')]);
+  const items = r.items || [];
+  STD_NAMES = items.map(x => x.name);
+  const customs = {};
+  (cu.items || []).forEach(x => { customs[x.name] = x; });
+  items.filter(x => x.custom).forEach(x => {
+    customs[x.name] = Object.assign({}, x, customs[x.name] || {});
+  });
+  const opt = xs => xs.map(x =>
+    '<option value="' + esc(x.name) + '">' + esc(x.name) +
+    (x.cv != null ? '（CV ' + x.cv + '%）' : '') + '</option>').join('');
+  STD_OPTIONS_TPL =
+    '<option value="">未匹配（保留文件里的原名称）</option>' +
+    '<optgroup label="本院自建项目（与「设置 → 自建项目」同一份清单）">' +
+      opt(Object.keys(customs).sort().map(k => customs[k])) + '</optgroup>' +
+    '<optgroup label="WS/T 403—2024 标准项目">' +
+      opt(items.filter(x => !x.custom && String(x.src).indexOf('WS/T') >= 0)) + '</optgroup>' +
+    '<optgroup label="2026 EQA 计划项目">' +
+      opt(items.filter(x => !x.custom && String(x.src).indexOf('WS/T') < 0)) + '</optgroup>' +
+    '<option value="' + CUSTOM_OPT + '">' + CUSTOM_LABEL + '</option>';
+}
+
+function stdOptions(cur) {
+  let s = STD_OPTIONS_TPL;
+  if (!cur) return s.replace('value=""', 'value="" selected');
+  const needle = 'value="' + esc(cur) + '"';
+  if (s.indexOf(needle) >= 0) return s.replace(needle, needle + ' selected');
+  // 旧的映射目标已从自建清单删掉时，仍把它列出来，免得下拉显示空白
+  return s + '<option value="' + esc(cur) + '" selected>' + esc(cur) + '（原映射，候选项中已无此项）</option>';
 }
 
 async function loadMatch() {
@@ -449,35 +504,59 @@ function renderMatch(items) {
     const src = it.custom ? '本院自建项目（依据写「自建」）'
       : ok ? (it.kind === 'eqa' ? '2026 EQA，TEa÷3' : 'WS/T 403')
       : '两份标准都没有，可选标准项目或登记为自建';
+    const cur = ok ? (it.std || '') : '';
     return '<tr' + (ok ? '' : ' style="background:#FDF3E7"') + '>' +
       '<td>' + esc(it.name) + '</td>' +
       '<td>' + it.n + (it.n_levels > 1 ? '<span class="muted"> · ' + it.n_levels + ' 水平</span>' : '') + '</td>' +
-      '<td><input list="stdList" data-orig="' + esc(it.name) + '" value="' + esc(ok ? (it.std || '') : '') +
-        '" placeholder="未匹配，可手工指定" style="width:100%"></td>' +
+      '<td><div class="std-combo">' +
+        '<input type="text" class="std-search has-combo" data-orig="' + esc(it.name) + '"' +
+        ' autocomplete="off" spellcheck="false" placeholder="输入关键词筛选">' +
+        '<select class="std-sel" data-orig="' + esc(it.name) + '" style="display:none" tabindex="-1">' +
+        stdOptions(cur) + '</select></div></td>' +
       '<td style="font-size:12px;color:' + (ok ? 'var(--ink-2)' : '#A32D2D') + '">' +
         esc(src) + (it.cv != null ? '　CV ' + it.cv + '%' : '') + '</td>' +
       '</tr>';
   }).join('') || '<tr><td colspan="4" class="muted" style="padding:10px">没有解析到项目</td></tr>';
 
-  tb.querySelectorAll('input[data-orig]').forEach(el => {
+  tb.querySelectorAll('select.std-sel').forEach(el => {
+    const input = el.parentNode.querySelector('input.std-search');
+    if (input) {
+      input.value = selectedStdText(el);
+      attachCombo(input, {
+        rows: () => stdOptionRows(el),
+        value: r => r.text,       // 界面回填显示名，真实值仍由隐藏的 select 承载
+        title: r => r.text,
+        match: containsMatch,
+        focusAll: true,           // 聚焦即列出全部候选，清空输入同样恢复全量
+        empty: '没有匹配的项目',
+        onPick: r => {
+          if (el.value === r.value) return;
+          el.value = r.value;
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+      });
+      // 输入关键词后未选择就离开时，回填已保存的映射，避免界面与数据不一致。
+      input.addEventListener('blur', () => setTimeout(() => {
+        if (document.activeElement !== input) input.value = selectedStdText(el);
+      }, 160));
+    }
     el.addEventListener('change', async () => {
       const orig = el.dataset.orig;
-      let tgt = el.value.trim();
+      const tgt = el.value;
       if (tgt === CUSTOM_OPT) {
-        // 选「新增自定义项目」：默认就用文件里的叫法，用户可以改成规范一点的中文名
-        const nm = await promptBox('新增自定义项目', orig, {
+        // 选「新建自定义项目」：默认就用文件里的叫法，用户可以改成规范一点的中文名
+        const nm = await promptBox('新建自定义项目', orig, {
           placeholder: '项目名称，如 前列腺特异性抗原同源异构体',
           okText: '登记为自建',
-          hint: '登记后依据显示「自建」，目标 CV 按 TEa 20% 的 1/3 起步，之后可在「当前数据 → 靶值与 SD」里按本院实测改。',
+          hint: '登记后依据显示「自建」，目标 CV 按 TEa 20% 的 1/3 起步，可在「当前数据 → 靶值与 SD」按本院实测改；设置页的「自建项目」同步出现该名称。',
         });
-        if (!nm) { el.value = ''; return; }
+        if (!nm) { await loadMatch(); return; }
         const rc = await call('save_custom_item', nm, null, orig);
-        if (!rc.ok) return fail(rc, '登记失败');
+        if (!rc.ok) { await loadMatch(); return fail(rc, '登记失败'); }
         await loadMatch();
         toast('已登记自建项目：' + nm, 'ok');
         return;
       }
-      if (tgt && STD_NAMES.indexOf(tgt) < 0) return toast('请从下拉里选一个标准项目', 'error');
       const r = await call('save_item_alias', orig, tgt);
       if (!r.ok) { await loadMatch(); return fail(r, '保存映射失败'); }
       await loadMatch();
@@ -516,7 +595,7 @@ async function doImport(btn) {
   const bad = ((S.match || {}).items || []).filter(x => !x.matched).length;
   if (bad && !btn.dataset.warned) {
     btn.dataset.warned = '1';
-    return toast('还有 ' + bad + ' 个项目没对上标准，可以先去「项目匹配」里指定，或选「＋ 新增自定义项目」登记为自建；' +
+    return toast('还有 ' + bad + ' 个项目没对上标准，可以先去「项目匹配」里指定，或选「＋ 新建自定义项目…」登记为自建；' +
       '直接导入也不会丢数据，只是这些项目的靶值会按默认 6.67% 起步', 'error');
   }
 

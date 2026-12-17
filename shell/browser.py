@@ -118,8 +118,11 @@ def open_window(url: str, width: int = 1400, height: int = 900) -> dict:
         kwargs["creationflags"] = 0x00000008
     try:
         p = subprocess.Popen(args, **kwargs)
-        # pid 交给服务端：关窗检测用它区分「页面跳转」和「真的关掉浏览器」
-        return {"mode": "app-window", "exe": exe, "pid": int(getattr(p, "pid", 0) or 0)}
+        # pid 交给服务端：关窗检测用它区分「页面跳转」和「真的关掉浏览器」。
+        # proc 一并交出去：wait() 持有的是进程句柄，即使 Windows 复用了 pid，
+        # 等待的仍是当初启动的那个进程，比按 pid 轮询可靠（V1.01）。
+        return {"mode": "app-window", "exe": exe, "pid": int(getattr(p, "pid", 0) or 0),
+                "proc": p}
     except OSError:
         # 便携版偶尔会因为目录权限起不来，退回系统默认浏览器，至少界面能打开
         webbrowser.open(url)

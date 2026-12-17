@@ -122,8 +122,10 @@ def lj_chart(item: dict, path: str | None = None) -> str:
     ax.set_xticks(xs[::step])
     ax.set_xticklabels(labels[::step], fontsize=6.5, rotation=0)
     ax.set_xlim(0.5, len(pts) + 0.8)   # 标签已移到坐标区外，右侧不再预留空白
+    _lv = str(item.get("level") or "")
+    _lv_txt = _lv if (not _lv or _lv.startswith("水平")) else f"{_lv}水平"
     ax.set_title(
-        f"{item['item_name']}（{item['level']}水平，{item['instrument']}）  "
+        f"{item['item_name']}（{_lv_txt}，{item['instrument']}）  "
         f"n={item['n']}  CV={item['calc_cv']:.2f}%" if item["calc_cv"] is not None else item["item_name"],
         fontsize=8.5, pad=6,
     )
@@ -196,7 +198,10 @@ def chart_scope_of(meta: dict) -> str:
 
 
 def chart_title(no: int, item: dict) -> str:
-    return f"图 {no}　{item.get('item_name') or item['item_code']}（{item['level']}水平，{item['instrument']}）质控图"
+    # 水平名本身可能就叫「水平1」，再加「水平」会写成「水平1水平」
+    lv = str(item.get("level") or "")
+    lv_txt = lv if (not lv or lv.startswith("水平")) else f"{lv}水平"
+    return f"图 {no}　{item.get('item_name') or item['item_code']}（{lv_txt}，{item['instrument']}）质控图"
 
 
 def _chart_items(items: list[dict], events: list[dict], scope: str) -> list[dict]:
@@ -229,10 +234,21 @@ def _chart_items(items: list[dict], events: list[dict], scope: str) -> list[dict
         lvs = [x.strip() for x in str(e.get("level") or "").split("/") if x.strip()]
         if not lvs:
             lvs = [""]
+        same_item = [i for i in items if i["item_code"] == e["item_code"]]
+        # 同项目上了多台仪器时，事件里记了是哪一台，先按仪器收窄
+        inst = (e.get("instrument") or "").strip()
+        if inst:
+            same_item = [i for i in same_item
+                         if (i.get("instrument") or "") == inst] or same_item
         for lv in lvs:
-            cand = [i for i in items if i["item_code"] == e["item_code"]]
-            if lv in lv_names:
-                cand = [i for i in cand if i["level"] == lv] or cand
+            # 先按事件里的水平名精确对：「水平1 / 水平2」和「低 / 中 / 高」都适用。
+            # 早先只认「低 / 中 / 高 / 未标注」，双水平数据一律落到第一个水平，
+            # 于是两个水平各失控一次却只画出一张图。
+            cand = [i for i in same_item if (i.get("level") or "") == lv] if lv else []
+            if not cand and lv in lv_names:
+                cand = [i for i in same_item if (i.get("level") or "") == lv]
+            if not cand:                       # 事件没记水平，或与靶值表的叫法对不上
+                cand = same_item
             for c in cand[:1]:
                 k = (c["item_code"], c["level"], c["instrument"])
                 if k not in seen:

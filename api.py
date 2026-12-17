@@ -507,8 +507,12 @@ class Api:
         if not rows:
             return {"ok": False, "error": "未解析到有效数据行：" + "；".join(warns), "warns": warns}
         ds_name = (name or "").strip() or os.path.basename(path).rsplit(".", 1)[0]
+        # 报告式导出表的抬头（实验室、方法学、批号效期、失控规则、签署人）不属于
+        # 任何一条测定值，摘成一行存进数据集备注，避免导入后查不到原始信息
+        meta = (getattr(df, "attrs", None) or {}).get("meta") or {}
+        note = "；".join(x for x in (importer.meta_text(meta), "；".join(warns)) if x)
         dsid = store.save_dataset(ds_name, rows, source=os.path.basename(path),
-                                  note="；".join(warns), file=path)
+                                  note=note, file=path)
         # 同一个文件里如果带了「失控处置记录」表，顺手一起导入，省得再选一次文件
         n_act = 0
         try:
@@ -598,12 +602,14 @@ class Api:
         alias = cfg["import"].get("item_alias") or {}
         maps = dict(mappings or {})
         parts, notes, warns, bad = [], [], [], []
+        metas: dict = {}
         for i, p in enumerate(paths):
             # 打点：前端浮层据此显示「正在读取第 i/n 份 xxx」，而不是只报秒数
             self._prog_set("读取文件", file=os.path.basename(p), idx=i + 1, total=len(paths),
                            parsed=sum(len(rs) for _f, rs in parts))
             try:
                 df = self._load_df(p)
+                metas[os.path.basename(p)] = (getattr(df, "attrs", None) or {}).get("meta") or {}
                 mp = maps.get(p) or {}
                 if not mp:
                     mp = importer.detect_columns(df)
@@ -636,7 +642,10 @@ class Api:
             for i, (fn, rs) in enumerate(parts):
                 nm = (name or "").strip()
                 ds_name = (nm + f" · {fn.rsplit('.', 1)[0]}") if nm else fn.rsplit(".", 1)[0]
-                dsid = store.save_dataset(ds_name, rs, source=fn, note="；".join(warns),
+                dsid = store.save_dataset(ds_name, rs, source=fn,
+                                          note="；".join(x for x in (
+                                              importer.meta_text(metas.get(fn)),
+                                              "；".join(warns)) if x),
                                           file=paths[i] if i < len(paths) else "")
                 made.append({"dsid": dsid, "name": ds_name, "file": fn, "rows": len(rs)})
             self._touch_ds(made[-1]["dsid"])
@@ -651,7 +660,15 @@ class Api:
             first = parts[0][0].rsplit(".", 1)[0]
             ds_name = first if len(parts) == 1 else f"{first} 等 {len(parts)} 份"
         months = sorted({(r.get("d") or "")[:7] for r in all_rows if r.get("d")})
-        note = "；".join(dict.fromkeys([x for x in warns if x]))
+        # 多份文件的抬头各摘一段，去重后合并；不同项目的方法学/批号都保留在备注里
+        heads = []
+        for fn, _rs in parts:
+            t = importer.meta_text(metas.get(fn))
+            if t and t not in heads:
+                heads.append(t)
+        head_note = "；".join(heads)[:240]
+        note = "；".join(x for x in (head_note, "；".join(dict.fromkeys([y for y in warns if y])))
+                        if x)
         dsid = store.save_dataset(ds_name, all_rows, source=parts[0][0], note=note,
                                   file=paths[0], parts=parts)
         n_act = 0
@@ -721,13 +738,19 @@ class Api:
             warns.extend(w)
         stat: dict = {}
         for r in rows:
-            slot = stat.setdefault(r["item_code"], {"name": r["item_name"], "n": 0,
-                                                    "levels": set(), "unit": r["unit"]})
+            # 名称栏显示文件里的原叫法，映射键才稳；判定仍走 aqs.spec(code, name)，
+            # 代码已是归一后的名字，原名对不上时会自动回落到代码。
+            slot = stat.setdefault(r["item_code"], {
+                "name": r.get("orig_name") or r["item_name"], "n": 0,
+                "levels": set(), "unit": r["unit"]})
             slot["n"] += 1
             slot["levels"].add(r["level"])
         items = []
         for k, v in sorted(stat.items(), key=lambda kv: (-kv[1]["n"], str(kv[0]))):
-            s = aqs.spec(k, v["name"])
+            # 体检栏要显示「映射后」的目标项目：to_long 已把 alias 写进 item_code，
+            # 这里第二个参数就不能再传文件里的原名，否则原名能对上标准时会
+            # 抢在映射目标前面，下拉选了别的项目、CV 却仍旧不变。
+            s = aqs.spec(k, "")
             items.append({
                 "code": k, "name": v["name"], "n": v["n"],
                 "n_levels": len(v["levels"]), "unit": v["unit"],

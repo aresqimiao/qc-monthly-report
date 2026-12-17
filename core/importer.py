@@ -10,9 +10,12 @@ from __future__ import annotations
 import datetime as dt
 import io
 import os
+import re
 
 import numpy as np
 import pandas as pd
+
+from core import bookread
 
 FIELD_ALIASES = {
     "d": ["日期", "检测日期", "测试日期", "date", "d", "datetime", "时间", "检测时间"],
@@ -33,8 +36,8 @@ FIELD_ALIASES = {
 # 反向词：避免「试剂批号」被当成「质控品批号」，反之亦然。
 # 中文 LIS 导出常把两种批号并列成两列，只靠包含匹配必然串台。
 FIELD_EXCLUDE = {
-    "lot": ["试剂", "reagent"],
-    "reagent_lot": ["质控", "qc"],
+    "lot": ["试剂", "reagent", "效期", "厂家"],
+    "reagent_lot": ["质控", "qc", "效期", "厂家"],
 }
 
 REQ = ("d", "value")
@@ -132,6 +135,287 @@ def normalize_level(x) -> str:
     return s
 
 
+# ---------------------------------------------------------------- 报告式导出表
+# 检验科质控系统（QUALAB 等）导出的「室内质控报告」不是标准二维表：
+# 前十几行是实验室、分组、项目、质控品批号等抬头，真正的表头在中部，
+# 且多个质控水平并排成「值 / 状态 / 判定」若干列。这类表若按第一行当表头，
+# 列名会变成「室内质控报告」之类，必然认不出。因此在标准识别失败时改走这里：
+# 先定位表头行，再按水平分组取每组第一列数值。
+
+_DATE_HEADS = {
+    "日期", "日期时间", "检测日期", "测试日期", "检测时间", "测试时间",
+    "测定时间", "时间", "date", "datetime", "time", "testdate", "testtime",
+}
+_LEVEL_RE = re.compile(r"^(?:水平|level|lev|l)\s*([0-9一二三四五六七八九ⅠⅡⅢⅣⅤ]+)", re.I)
+# 抬头里的信息按「标签：值」成对出现，同一行可能并排好几对，值以两个以上空格收尾
+_META_RES = {
+    "lab": re.compile(r"实验室名称\s*[:：]\s*(\S+)"),
+    "group_name": re.compile(r"分组名称\s*[:：]\s*(\S+)"),
+    "item": re.compile(r"检测项目\s*[:：]\s*([^\n]+?)(?=\s{2,}|\t|\n|$)"),
+    "qc_material": re.compile(r"质控品名称\s*[:：]\s*([^\n]+?)(?=\s{2,}|\t|\n|$)"),
+    "unit": re.compile(r"(?:^|[\s　])单位\s*[:：]\s*(\S+)"),
+    "instrument": re.compile(r"(?:^|[\s　])仪器\s*[:：]\s*([^\n]+?)(?=\s{2,}|\t|\n|$)"),
+    "reagent_lot": re.compile(r"试剂批号\s*[:：]\s*([A-Za-z0-9\-]+)"),
+    # 方法学、试剂品牌、Westgard 规则与失控率：报告抬头里常有，一并留档备查
+    "method": re.compile(r"方法学\s*[:：]\s*([^\n]+?)(?=\s{2,}|\t|\n|$)"),
+    "reagent": re.compile(r"试剂(?!批号)\s*[:：]\s*([^\n]+?)(?=\s{2,}|\t|\n|$)"),
+    "rules": re.compile(r"失控规则\s*[:：]\s*([^\n]+?)(?=\s{2,}|\t|\n|$)"),
+    "reject_rate": re.compile(r"失控率\s*[:：]\s*([\d.]+\s*%?)"),
+}
+# 分水平批号与效期：水平1:2025061901效期:2028/06/18（有的系统写「效期 2028-06-18」）
+_LOT_RE = re.compile(
+    r"水平\s*([0-9]+)\s*[:：]\s*([A-Za-z0-9\-]+)\s*效期\s*[:：]?\s*"
+    r"([0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2})?")
+# 试剂批号后面的效期（同一行，可能隔几个空格）
+_RG_EXPIRE_RE = re.compile(
+    r"试剂批号\s*[:：]\s*[A-Za-z0-9\-]+\s{0,4}"
+    r"(?:效期\s*[:：]?\s*)?([0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2})")
+# 表格末尾的操作者 / 审核者签署栏
+_ROLE_RE = re.compile(r"^(质量审核者|审核者|操作者|检验者|复核者)\s*[:：]\s*(\S*)$")
+
+
+def _cell_text(v) -> str:
+    if v is None:
+        return ""
+    try:
+        if pd.isna(v):
+            return ""
+    except Exception:      # noqa: BLE001  pd.isna 对某些对象会抛
+        pass
+    s = str(v).strip()
+    return "" if s.lower() in ("nan", "none", "nat") else s
+
+
+def _report_date(v):
+    """日期解析。除文本日期外，兼容 Excel 把日期存成序列号（45000 这类）。"""
+    d = _to_date(v)
+    if d:
+        return d
+    n = _num(v)
+    if n is not None and 20000 < n < 80000:
+        try:
+            return (dt.datetime(1899, 12, 30) + dt.timedelta(days=n)).strftime("%Y-%m-%d")
+        except Exception:      # noqa: BLE001  越界数值按无效处理
+            return None
+    return None
+
+
+def _find_report_header(raw: pd.DataFrame) -> int | None:
+    """找表头行：含独立的「日期」类单元格，且其下方紧邻行能解析出日期。
+
+    不用「含日期二字」做判断——抬头里的「统计日期范围：2026/11/01-2026/11/30」
+    也含日期字样，精确匹配单元格全文才能排除。
+    表头必须远离首行：宽表（日期 + 多项目列）首行就是表头，不能当报告表抢走。
+    """
+    limit = min(90, len(raw))
+    for i in range(3, limit):
+        row = [_cell_text(v) for v in raw.iloc[i].tolist()]
+        if not any(t.lower() in _DATE_HEADS for t in row):
+            continue
+        for r in range(i + 1, min(i + 6, len(raw))):
+            for c in range(raw.shape[1]):
+                if _report_date(raw.iat[r, c]):
+                    return i
+    return None
+
+
+def _report_meta(raw: pd.DataFrame, header_row: int, sheet: str) -> dict:
+    """从表头之上提取抬头信息。同一行的多段信息用空白分隔，故整体拼成一段再匹配。"""
+    lines = []
+    for r in range(header_row):
+        cells = [_cell_text(v) for v in raw.iloc[r].tolist()]
+        lines.append("  ".join(t for t in cells if t))
+    blob = "\n".join(lines)
+    meta: dict = {"lots": {}, "lots_expire": {}}
+    for k, rx in _META_RES.items():
+        m = rx.search(blob)
+        if m:
+            meta[k] = m.group(1).strip()
+    for m in _LOT_RE.finditer(blob):
+        meta["lots"][m.group(1)] = m.group(2)
+        if m.group(3):
+            meta["lots_expire"][m.group(1)] = _to_date(m.group(3)) or m.group(3).replace("/", "-").replace(".", "-")
+    m = _RG_EXPIRE_RE.search(blob)
+    if m:
+        meta["reagent_expire"] = _to_date(m.group(1)) or m.group(1).replace("/", "-").replace(".", "-")
+    meta.update(_report_roles(raw, header_row))
+    meta.setdefault("item", sheet)
+    return meta
+
+
+def _report_roles(raw: pd.DataFrame, header_row: int) -> dict:
+    """取表格末尾的签署栏（操作者 / 审核者 / 质量审核者）。
+
+    签署栏常写成「操作者:」后面隔几列才写名字，所以先认标签，再往右找第一个非空值；
+    只扫表头以下，避免把「操作者」这个列标题当成签署人。
+    """
+    out: dict = {}
+    keys = {"操作者": "operator", "检验者": "operator", "复核者": "reviewer",
+            "审核者": "reviewer", "质量审核者": "qa"}
+    for r in range(header_row + 1, min(len(raw), header_row + 200)):
+        vals = [_cell_text(v) for v in raw.iloc[r].tolist()]
+        for c, t in enumerate(vals):
+            m = _ROLE_RE.match(t.replace("　", " ").strip())
+            if not m:
+                continue
+            name = m.group(2).strip()
+            if not name:
+                name = next((x for x in vals[c + 1:c + 6] if x), "")
+            if name and not name.lower().startswith("auto"):
+                out[keys[m.group(1)]] = name
+    return out
+
+
+def _split_item(text: str) -> tuple[str, str]:
+    """「(GGT)γ-谷氨酰基转移酶」→ ("GGT", "γ-谷氨酰基转移酶")；无括号则两者同值。"""
+    s = (text or "").strip()
+    m = re.match(r"^[（(]\s*([^）)]+)\s*[）)]\s*(.+)$", s)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return s, s
+
+
+def _report_groups(header: list[str], width: int = 0) -> list[tuple[int, int, str, str]]:
+    """按表头里的「水平N」切组，返回 [(起始列, 结束列, 标签, 水平号)]。"""
+    marks = [(c, t) for c, t in enumerate(header) if t]
+    groups = []
+    for idx, (c, t) in enumerate(marks):
+        m = _LEVEL_RE.match(t.replace(" ", "").replace("　", ""))
+        if not m:
+            continue
+        end = marks[idx + 1][0] if idx + 1 < len(marks) else (width or len(header))
+        groups.append((c, end, t, m.group(1)))
+    return groups
+
+
+def _report_groups_above(raw: pd.DataFrame, hr: int) -> list[tuple[int, int, str, str]]:
+    """水平标签单独占一行时，从表头上方找分组带。
+
+    有的质控系统把「水平1 / 水平2」放在表头上一行作为合并单元格的带名，
+    表头行里只剩「日期 / 数值 / 状态 / 判定」。此时按带名所在列切组，
+    组内第一个数值列仍是测定值列。
+    """
+    for up in range(1, 5):
+        if hr - up < 0:
+            break
+        band = [_cell_text(v) for v in raw.iloc[hr - up].tolist()]
+        groups = _report_groups(band, raw.shape[1])
+        if groups:
+            return groups
+    return []
+
+
+def _value_col(raw: pd.DataFrame, start: int, end: int,
+               rows: list[int], skip: set[int]) -> int | None:
+    """组内第一个「数值占比过半」的列即测定值列；状态、判定列是文本，会被跳过。"""
+    need = max(1, int(len(rows) * 0.5))
+    for c in range(start, min(end, raw.shape[1])):
+        if c in skip:
+            continue
+        n = sum(1 for r in rows if _num(raw.iat[r, c]) is not None)
+        if n >= need:
+            return c
+    return None
+
+
+def _parse_report_sheet(raw: pd.DataFrame, sheet: str = "") -> pd.DataFrame | None:
+    """把一个报告式 sheet 转成标准长表；不像报告表就返回 None。"""
+    if raw is None or raw.empty or raw.shape[0] < 6:
+        return None
+    hr = _find_report_header(raw)
+    if hr is None:
+        return None
+    header = [_cell_text(v) for v in raw.iloc[hr].tolist()]
+    date_col = next((c for c, t in enumerate(header) if t.lower() in _DATE_HEADS), None)
+    if date_col is None:
+        return None
+    groups = _report_groups(header)
+    if not groups:
+        # 水平标签可能在表头上方单独一行（合并单元格的带名）
+        groups = _report_groups_above(raw, hr)
+    if not groups:
+        return None
+
+    data_rows = [r for r in range(hr + 1, len(raw)) if _report_date(raw.iat[r, date_col])]
+    # 只有表头没有数据（或数据不足两行）时，很可能只是抬头里带了张统计表，不是主表
+    if len(data_rows) < 2:
+        return None
+
+    meta = _report_meta(raw, hr, sheet)
+    code, name = _split_item(meta.get("item") or sheet)
+    picked = []
+    for start, end, label, num in groups:
+        vc = _value_col(raw, start, end, data_rows, {date_col})
+        if vc is not None:
+            picked.append((label, num, vc))
+    if not picked:
+        return None
+
+    unit = meta.get("unit", "")
+    inst = meta.get("instrument", "") or "未标注"
+    grp = meta.get("group_name", "")
+    rlot = meta.get("reagent_lot", "")
+    rlexp = meta.get("reagent_expire", "")
+    qcname = meta.get("qc_material", "")
+    rvendor = meta.get("reagent", "")
+    out = []
+    for r in data_rows:
+        d = _report_date(raw.iat[r, date_col])
+        for label, num, vc in picked:
+            v = _num(raw.iat[r, vc])
+            if v is None:
+                continue
+            out.append({
+                "日期": d,
+                "项目代码": code,
+                "项目名称": name,
+                "质控水平": label,
+                "质控品批号": meta["lots"].get(num, ""),
+                "试剂批号": rlot,
+                "测定值": v,
+                "单位": unit,
+                "仪器名称": inst,
+                "分组名称": grp,
+                # 以下四列是随行携带的批号附属信息，to_long 会进一步塞进行字典
+                "质控品效期": meta["lots_expire"].get(num, ""),
+                "试剂效期": rlexp,
+                "质控品名称": qcname,
+                "试剂厂家": rvendor,
+            })
+    if not out:
+        return None
+    df = pd.DataFrame(out)
+    df.attrs["meta"] = meta
+    return df
+
+
+def _parse_report_book(xl: pd.ExcelFile) -> pd.DataFrame | None:
+    """逐 sheet 尝试报告式解析，能解析的合并成一张标准长表。"""
+    frames, metas = [], []
+    for sn in xl.sheet_names:
+        try:
+            raw = xl.parse(sn, header=None)
+        except Exception:      # noqa: BLE001  个别工作表读不出来不应影响其他表
+            continue
+        df = _parse_report_sheet(raw, sn)
+        if df is not None and not df.empty:
+            frames.append(df)
+            if df.attrs.get("meta"):
+                metas.append(df.attrs["meta"])
+    if not frames:
+        return None
+    out = frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
+    meta: dict = {"lots": {}, "lots_expire": {}}
+    for m in metas:
+        for k, v in m.items():
+            if k in ("lots", "lots_expire"):
+                meta[k].update(v)
+            elif v and not meta.get(k):
+                meta[k] = v
+    out.attrs["meta"] = meta
+    return out
+
+
 def read_table(path_or_bytes, filename: str = "") -> pd.DataFrame | None:
     name = (filename or str(path_or_bytes)).lower()
     if name.endswith(".csv") or name.endswith(".txt"):
@@ -144,7 +428,9 @@ def read_table(path_or_bytes, filename: str = "") -> pd.DataFrame | None:
                 continue
         return None
     src = io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, (bytes, bytearray)) else path_or_bytes
-    xl = pd.ExcelFile(src)
+    # 不按扩展名选引擎：.xls 走 xlrd，伪装成 .xls 的网页表/XML 表另走网格解析，
+    # 见 core/bookread.py。读不出来时抛 ValueError，由上层转成界面提示。
+    xl, _kind = bookread.open_book(src)
     frames = []
     for sn in xl.sheet_names:
         df = xl.parse(sn)
@@ -156,7 +442,14 @@ def read_table(path_or_bytes, filename: str = "") -> pd.DataFrame | None:
         return None
     # 取列数最多、行数最多的一个 sheet 作为主表
     frames.sort(key=lambda d: (d.shape[1], d.shape[0]), reverse=True)
-    return frames[0]
+    main = frames[0]
+    # 标准识别拿不到日期或测定值，说明可能是报告式导出表（抬头 + 中部表头）
+    auto = detect_columns(main)
+    if "d" not in auto or "value" not in auto:
+        alt = _parse_report_book(xl)
+        if alt is not None and not alt.empty:
+            return alt
+    return main
 
 
 def to_long(df: pd.DataFrame, mapping: dict | None = None,
@@ -183,6 +476,10 @@ def to_long(df: pd.DataFrame, mapping: dict | None = None,
 
     rows = []
     skipped = 0
+    # 报告式导出表会随行带出批号效期、质控品名称、试剂厂家；有就带上，没有不影响
+    extra_cols = {"lot_expire": "质控品效期", "reagent_expire": "试剂效期",
+                  "qc_name": "质控品名称", "reagent_vendor": "试剂厂家"}
+    have_extra = {k: c for k, c in extra_cols.items() if c in df.columns}
     for _, r in df.iterrows():
         d = _to_date(r.get(m["d"]))
         v = _num(r.get(m["value"]))
@@ -205,7 +502,13 @@ def to_long(df: pd.DataFrame, mapping: dict | None = None,
             "instrument": str(r.get(m.get("instrument", "")) or "未标注").strip() if m.get("instrument") else "未标注",
             "group_name": str(r.get(m.get("group_name", "")) or "").strip() if m.get("group_name") else "",
             "item_code": key,
-            "item_name": name or key,
+            # 映射一旦命中，项目名也用归一后的规范名。早先只改代码、名称仍是
+            # 本院叫法，而 aqs.spec 优先按名称取值，结果下拉里选了标准项目
+            # 却仍按原名称套 CV，看起来就像映射没生效。
+            "item_name": key,
+            # 保留文件里的原叫法：导入页的「项目匹配」要拿它当映射键，
+            # 否则改过一次映射后就拿归一后的名字当原始名，再登记自建会落偏。
+            "orig_name": name or code,
             "unit": str(r.get(m.get("unit", "")) or "").strip() if m.get("unit") else "",
             "level": normalize_level(r.get(m["level"])) if m.get("level") else "未标注",
             "lot": str(r.get(m.get("lot", "")) or "").strip() if m.get("lot") else "",
@@ -214,6 +517,10 @@ def to_long(df: pd.DataFrame, mapping: dict | None = None,
             "_target_mean": tm if (tm and tm > 0) else None,
             "_target_sd": tsd if (tsd and tsd > 0) else None,
         })
+        for key2, col in have_extra.items():
+            val = str(r.get(col) or "").strip()
+            if val and val.lower() not in ("nan", "none", "nat"):
+                rows[-1][key2] = val
     if not rows:
         warns.append("没有解析到有效数据行，请检查列映射是否正确")
     if skipped:
@@ -268,6 +575,41 @@ def preview(df: pd.DataFrame, n: int = 8) -> dict:
         "shape": list(df.shape),
         "auto": detect_columns(df),
     }
+
+
+# ---------------------------------------------------------------- 抬头摘要
+# 报告式导出表的抬头信息（实验室、方法学、批号效期、失控规则、签署人）不属于
+# 任何一条测定值，落库时没有对应字段。统一摘成一行文字存进数据集的备注，
+# 数据集页与报告的数据来源处都能看到，避免「导入完就查不到原始抬头」。
+_META_LABELS = [
+    ("lab", "实验室"), ("group_name", "分组"), ("instrument", "仪器"), ("item", "项目"),
+    ("method", "方法学"), ("qc_material", "质控品"), ("reagent", "试剂"),
+    ("reagent_lot", "试剂批号"), ("reagent_expire", "试剂效期"),
+    ("rules", "失控规则"), ("reject_rate", "失控率"),
+    ("operator", "操作者"), ("reviewer", "审核者"), ("qa", "质量审核者"),
+]
+
+
+def meta_text(meta: dict | None, limit: int = 240) -> str:
+    """把抬头信息摘成一行；超长按 limit 截断，避免备注挤满数据集列表。"""
+    if not meta:
+        return ""
+    parts = []
+    for k, label in _META_LABELS:
+        v = str(meta.get(k) or "").strip()
+        if v:
+            parts.append(f"{label} {v}")
+    lots, exp = meta.get("lots") or {}, meta.get("lots_expire") or {}
+    if lots:
+        arr = []
+        for num in sorted(lots, key=lambda x: (len(x), x)):
+            s = f"水平{num} {lots[num]}"
+            if exp.get(num):
+                s += f"（效期 {exp[num]}）"
+            arr.append(s)
+        parts.append("质控批号 " + "、".join(arr))
+    s = "；".join(parts)
+    return s[:limit] + ("…" if len(s) > limit else "")
 
 
 # ---------------------------------------------------------------- 演示数据

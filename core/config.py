@@ -134,7 +134,7 @@ def cv_basis_list() -> list[dict]:
     return aqs.basis_options()
 
 DEFAULT: dict = {
-    "version": "1.00",
+    "version": "1.01",
     "hospital": {
         "name": "",
         "dept": "检验科",
